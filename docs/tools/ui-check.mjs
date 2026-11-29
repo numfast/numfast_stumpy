@@ -170,8 +170,26 @@ try {
     ws.addEventListener('error', rej, { once: true });
   });
   const call = rpc(ws);
+
+  // A page that is still loading can swap execution contexts mid-await;
+  // retrying is cheaper than guessing when navigation settles.
+  async function evalWithRetry(expression) {
+    let last;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        return await call('Runtime.evaluate', {
+          expression, awaitPromise: true, returnByValue: true,
+        });
+      } catch (e) {
+        last = e;
+        if (!/context|destroyed|target/i.test(e.message)) throw e;
+        await sleep(1200);
+      }
+    }
+    throw last;
+  }
   await call('Runtime.enable');
-  const r = await call('Runtime.evaluate', { expression: script, awaitPromise: true, returnByValue: true });
+  const r = await evalWithRetry(script);
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.text + ' ' + (r.exceptionDetails.exception?.description || ''));
   const out = r.result.value;
   console.log(JSON.stringify(out, null, 1));
