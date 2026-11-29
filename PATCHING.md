@@ -102,3 +102,64 @@ around 1e5, which float32 cannot represent (one ulp at 1e5 is 0.0078). See
 Not yet. A package implies a support surface: version pinning, wheels, CI against
 several STUMPY releases. Until the matrix-profile kernel exists and the test
 picture is clean, a single file plus these instructions is the honest shape.
+
+
+## If you are a STUMPY maintainer
+
+Where the seam is, in your codebase:
+
+- `stumpy.core.sliding_dot_product` — a leaf function. Replacing it is invisible
+  to everything above.
+- `stumpy.stump` — one monolithic numba routine. It cannot be partially
+  replaced, so any alternative backend has to provide it whole, with the same
+  four-column output.
+
+A shape that would work for you, and that we would be glad to implement:
+
+1. `stumpy/backend.py` with three callables: `sliding_dot_product(Q, T)`,
+   `stump(T, m, ...)`, `available()`.
+2. The default implementation is the current code, unchanged.
+3. Registration through an entry point, or an explicit `stumpy.set_backend(...)`.
+4. The existing tests stay the contract — `test_core.py` and `test_stump.py` are
+   what we run, not a bespoke suite.
+
+### Two traps we hit, so you do not have to
+
+- `core._sliding_dot_product` is a numba dispatcher referenced by name from jitted
+  code. Swapping it for a Python function fails at typing time
+  (`Untyped global name '_sliding_dot_product'`, three failures in
+  `test_p_norm_distance_profile`). Only the Python-level function is safe to
+  replace.
+- A checkout directory named after the import shadows the installed module
+  (implicit namespace package), so running from inside `numfast_stumpy/` imports
+  the folder, not the file. Costs ten minutes and one confusing traceback.
+
+### Measured, so the numbers are not abstract
+
+| platform | backend | n=16 384, m=50 | speedup vs STUMPY |
+|---|---|---|---|
+| Windows 11 | Vulkan (native driver) | 73 ms | 20× |
+| Windows 11 | D3D12 | 76 ms | 19× |
+| WSL2 Ubuntu 24.04 | OpenGL (Mesa, dzn rejected) | 114 ms | 3.5× |
+
+Same GPU in all three rows. The backend matters more than the card: the WSL
+stack falls back to OpenGL because `dzn` is not a conformant Vulkan
+implementation, and that costs a factor of five.
+
+### Precision, restated for a maintainer
+
+- The matrix profile itself runs in float32 and still passes `test_stump.py`
+  (29/29), because the recurrence is restarted from an exact dot product every
+  128 steps.
+- `sliding_dot_product` is compared at `atol=1.5e-07` on values around 1e5, which
+  float32 cannot reach: one ulp there is 0.0078. It uses double-float; on
+  compilers that rewrite the error-free transformations it falls back to a
+  float64 host path and says so through `df_status()`.
+
+### Licensing, since it will come up
+
+STUMPY is BSD-3 and stays untouched. The extension lives in this repository under
+AGPL-3.0, with a commercial licence available on request; nothing here is vendored
+into STUMPY. If the project ever wanted this inside the main repository, the
+kernel would have to be relicensed for that contribution, and that is a
+conversation worth having explicitly rather than by accident.
