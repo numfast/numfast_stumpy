@@ -191,6 +191,7 @@ export async function runPrecision(gpu, cases = 6) {
     {
       name: 'float32 · atol 1.5e-07',
       pass: f32Fail === 0,
+      expected: f32Fail > 0,   // failing here is the point of the row
       detail: `${f32Fail} of ${cases} cases over tolerance · worst ${worstF32.toExponential(1)}`,
       gpuMs: f32Ms,
       cpuMs: null,
@@ -198,6 +199,7 @@ export async function runPrecision(gpu, cases = 6) {
     {
       name: 'double-float · atol 1.5e-07',
       pass: dfFail === 0,
+      expected: false,
       detail: `${dfFail} of ${cases} cases over tolerance · worst ${worstDf.toExponential(1)}`,
       gpuMs: dfMs,
       cpuMs: null,

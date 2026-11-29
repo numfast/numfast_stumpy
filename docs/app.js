@@ -666,8 +666,14 @@ function renderPrecision(rows) {
     `<p class="note">${t('checks.precisionLead')}</p>` +
     `<table class="tbl"><thead><tr><th>${t('checks.name')}</th>` +
     `<th>${t('checks.time')}</th><th>${t('checks.detail')}</th><th></th></tr></thead><tbody>` +
-    rows.map((r) => `<tr><td>${r.name}</td><td>${msCell(r.gpuMs ?? r.cpuMs)}</td>` +
-      `<td>${r.detail}</td><td class="${r.pass ? 'hit' : 'fail'}">${r.pass ? 'PASS' : 'FAIL'}</td></tr>`).join('') +
+    rows.map((r) => {
+      let badge = 'PASS';
+      let cls = 'hit';
+      if (!r.pass && r.expected) { badge = t('checks.expected'); cls = 'expected'; }
+      else if (!r.pass) { badge = 'FAIL'; cls = 'fail'; }
+      return `<tr><td>${r.name}</td><td>${msCell(r.gpuMs ?? r.cpuMs)}</td>` +
+        `<td>${r.detail}</td><td class="${cls}">${badge}</td></tr>`;
+    }).join('') +
     '</tbody></table>';
 }
 

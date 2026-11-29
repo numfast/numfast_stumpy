@@ -129,6 +129,7 @@ const DICT = {
     'checks.cpu': 'CPU (JS), мс',
     'checks.time': 'Время',
     'checks.note': 'CPU-колонка — не STUMPY: сама библиотека это Python плюс numba, в браузере она не запускается. Это эквивалентная реализация на том же устройстве, чтобы видеть порядок величин. Настоящие числа STUMPY на этом железе — в таблице «Замерено» ниже. Строка WASM — переносимый CPU-тир: на этой операции он не быстрее JS, и это ожидаемо.',
+    'checks.expected': 'ожидаемо',
     'checks.precision': 'Точность: float32 против double-float',
     'checks.precisionLead': 'Это ровно тот случай, на котором падают шесть тестов STUMPY: значения около 10⁵, допуск 1.5e-07. float32 его не выполняет по определению — один ulp на 10⁵ равен 0.0078.',
 
@@ -302,6 +303,7 @@ const DICT = {
     'checks.cpu': 'CPU (JS), ms',
     'checks.time': 'Time',
     'checks.note': 'The CPU column is not STUMPY: the library is Python plus numba and does not run in a browser. It is an equivalent implementation on the same device, there to show the order of magnitude. Real STUMPY numbers on this hardware are in the "Measured" table below. The WASM row is the portable CPU tier: on this operation it is not faster than JS, and that is expected.',
+    'checks.expected': 'expected',
     'checks.precision': 'Precision: float32 vs double-float',
     'checks.precisionLead': "This is exactly the case where six of STUMPY's tests fail: values around 1e5, tolerance 1.5e-07. float32 cannot meet it by definition — one ulp at 1e5 is 0.0078.",
 
