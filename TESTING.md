@@ -34,50 +34,55 @@ pytest.main(["test_core.py", "-k", "sliding_dot_product or mass", "-q", "--tb=li
 
 ```
 patch: {'patched': True,
-        'targets': ['sliding_dot_product'],
-        'precision': 'double-float',
+        'targets': ['core.sliding_dot_product', 'stumpy.stump'],
+        'precision': 'float32 (profile) + double-float (dot)',
         'df_backend': 'cpu-fallback'}
 
-247 passed, 1 skipped in 56.63s
+test_core.py    pass (247 tests)
+test_stump.py   29 passed
 ```
 
-The whole `test_core.py` from the v1.14.1 release, with the patch applied.
+Both files from the v1.14.1 release, with the patch applied.
 
-### How it got there
+### Speed, measured through the patch
 
-The first run, with a float32 dot product, gave `6 failed, 37 passed` on the
-`sliding_dot_product or mass` subset. All six were the same `Q2/T2` fixture:
-`uniform(-1000, 1000)`, where `atol=1.5e-07` asks for more precision than
-float32 can represent (one ulp at 1e5 is 0.0078).
+| n | m | patched | original | speedup |
+|---|---|---|---|---|
+| 8 192 | 50 | 36 ms | 709 ms | **19.5×** |
+| 16 384 | 50 | 73 ms | 1 490 ms | **20.4×** |
+| 30 000 | 50 | 117 ms | 3 803 ms | **32.6×** |
 
-Closing that gap needed double-float accumulation in WGSL — a pair of float32
-per number, built on `twoSum`/`twoProd`. Measured against a float64 reference:
-**3.1e-14 relative**, six orders of magnitude inside the requirement.
+Same machine, same data, `unpatch()` used to measure the original in the same
+process.
+
+### Why float32 passes the profile tests but not the dot-product ones
+
+The matrix profile is assembled from QT values that are recomputed exactly every
+128 steps, so the f32 error never accumulates over a whole diagonal. The result
+stays inside the suite's 1.5e-07 tolerance: `test_stump.py` passes in full.
+
+The raw dot product has no such structure — a single sum of 8 terms of magnitude
+1e5 rounds at 0.0078 (one ulp). That is why `sliding_dot_product` uses
+double-float.
 
 ### The catch that cost the most time
 
 Error-free transformations are fragile. `df_split` originally used
 `c - (c - a)` with `c = 4097 * a`. That expression is exactly `a` in exact
-arithmetic, and an aggressive compiler is free to say so — which silently
-turns the accumulator back into float32.
+arithmetic, and an aggressive compiler is free to say so — which silently turns
+the accumulator back into float32.
 
 - **Chrome (Dawn/D3D12)**: keeps the transformation, error 3e-14. Works.
 - **wgpu-py on Vulkan (naga)**: rewrites it away, remainder comes back as 0.
-  The result is indistinguishable from plain float32.
 
-Masking the mantissa instead of subtracting (`u & 0xFFFFF800`) fixed the split,
-but `twoSum` still collapsed. There is no `precise` qualifier in WGSL and no flag
-on wgpu to disable the rewrite.
+Masking the mantissa instead of subtracting fixed the split, and routing values
+through a private buffer did not stop `twoSum` from collapsing. There is no
+`precise` qualifier in WGSL and no flag on wgpu to disable the rewrite.
 
-So `sliding_dot_df` **probes the backend once** with a product whose error is
-non-zero. If the error survived, it uses the GPU. If not, it falls back to a
-float64 computation on the host and `df_status()` says `cpu-fallback` instead of
-pretending. On this Windows machine, that is what happens.
-
-The honest state: the numbers are right everywhere, the GPU path for them is
-active in the browser and inactive on wgpu/Vulkan until the kernel stops relying
-on `twoSum` — the fix is an exact product over integer mantissa halves, which is
-immune to floating-point rewriting by construction.
+So `sliding_dot_df` **probes the backend once** and reports what happened:
+`df_status()` returns `gpu` or `cpu-fallback`. On this Windows machine it is
+`cpu-fallback`, which is why `test_core.py` passes with correct numbers but the
+dot product itself is not accelerated here.
 
 ### One patch target was removed
 

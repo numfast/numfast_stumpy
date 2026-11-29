@@ -30,9 +30,10 @@ transformations away. See `TESTING.md`.
 
 | name | why |
 |---|---|
-| `stumpy.core.sliding_dot_product` | the hot primitive inside `mass`, `stump` and most of the library |
-| ~~`stumpy.core._sliding_dot_product`~~ | **not patched**: it is a numba dispatcher, and swapping it breaks jitted callers |
-| `stumpy.mass.sliding_dot_product` | `mass.py` binds the function at import time, so it needs its own swap |
+| `stumpy.stump` | the matrix profile itself: self-join, normalized, p=2, k=1 goes to the GPU kernel |
+| `stumpy.core.sliding_dot_product` | the hot primitive behind `mass` and friends |
+| ~~`stumpy.core._sliding_dot_product`~~ | **not patched**: a numba dispatcher; swapping it breaks jitted callers |
+| ~~`stumpy.core.mass`~~ | **not patched**: its wrapper handles `M_T/Σ_T` ordering, `p≠2`, `normalize=False` and NaN/Inf semantics that a bare GPU call does not reproduce (measured: 16 failures) |
 
 Everything else keeps STUMPY's own code. Chains (`allc`, `atsc`), segmentation
 (`fluss`, `floss`), motifs and snippets all work on an already computed array and
@@ -40,13 +41,14 @@ are untouched.
 
 ## What is NOT replaced yet
 
-- `stump` / `aamp` themselves: the GPU matrix profile exists in the browser demo
-  but has no Python wrapper yet. Until it does, `stumpy.stump` stays on the CPU.
-- `mstump`, `scrump`, `stumpi`, `ostinato`, `stimp`: same reason — they need the
-  matrix-profile kernel, not the dot product.
+- `aamp` (non-normalized), AB-joins, `k > 1`: the GPU path covers the self-join,
+  normalized, p=2, k=1 case and defers everything else to STUMPY.
+- `mstump`, `scrump`, `stumpi`, `ostinato`, `stimp`: still on the CPU. They need
+  their own wrappers on top of the same kernel.
 
-So the honest state: `mass` and anything built on `sliding_dot_product` can be
-accelerated today; the matrix profile on the Python side is the next step.
+So the honest state: `stump` runs on the GPU (19-33× measured) and
+`sliding_dot_product` is exact; the rest of the API is untouched and still
+works, just without acceleration.
 
 ## Fallback and safety
 

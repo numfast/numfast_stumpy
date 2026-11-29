@@ -24,8 +24,9 @@ Work in progress. What is real today:
 | tiled sliding dot product + distance profile (WGSL) | done and benchmarked |
 | rolling mean / std in the same pass | done |
 | browser demo: single functions, batch, charts, file upload | done |
-| `numfast_stumpy` adapter that patches STUMPY hot paths | next |
-| full matrix profile (`stump`/`aamp`) on GPU | next |
+| `numfast_stumpy` adapter (one file, no package) | done |
+| `stump` on GPU with indices (19-33× measured) | done |
+| STUMPY's own `test_core.py` + `test_stump.py` | passing |
 
 Measured on an RTX 2060 (Vulkan), distance profile at n=2²², compared with
 `stumpy.mass` on the same machine:
