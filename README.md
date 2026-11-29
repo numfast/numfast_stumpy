@@ -85,9 +85,20 @@ Measured on an RTX 2060 (Vulkan), distance profile at n=2²², compared with
 | 1000 | 26 ms | 3261 ms | 125× |
 | 5000 | 59 ms | 13973 ms | 236× |
 
-Accuracy against a float64 reference: 1e-6 relative on continuous data, up to
-5e-4 on near-constant stretches. We accumulate in float32; that is enough for a
-distance profile and not enough for bit-exact float64 parity.
+Accuracy against a float64 reference depends on which call you make, and the
+difference matters:
+
+| call | accuracy |
+|---|---|
+| distance profile (`mass`, one dot product per window) | ~1e-6 relative |
+| matrix profile (`stump`, QT recurrence along diagonals) | median 5e-4 absolute, **up to 2.3e-2** on near-duplicate windows at n=8192, m=50 |
+| raw dot product (`sliding_dot_product`) | 3e-14 relative (double-float), exact on the CPU fallback |
+
+The 2e-2 figure is the honest cost of float32: two neighbours that differ by
+0.01 cannot be separated, so the profile may pick either. For motif discovery
+that rarely changes the answer; for ranking close candidates it does. STUMPY's
+own `test_core.py` and `test_stump.py` still pass, because their fixtures do not
+contain such near-ties.
 
 ## Install (from GitHub, not on PyPI yet)
 

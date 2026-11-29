@@ -80,8 +80,11 @@ works, just without acceleration.
 
 NumFast computes in float32. Against STUMPY's float64 path:
 
-- distance profiles agree to about 1e-6 relative;
-- raw dot products agree to about 1e-7 relative of their magnitude.
+- distance profiles (`mass`) agree to about 1e-6 relative;
+- the matrix profile (`stump`) is much rougher: median 5e-4 absolute, up to
+  2.3e-2 on near-duplicate windows (n=8192, m=50). The recurrence accumulates
+  f32 error along a diagonal, and two neighbours 0.01 apart cannot be separated;
+- raw dot products are exact to 3e-14 through double-float.
 
 That is enough for a distance profile and **not** enough for bit-exact equality.
 A double-float accumulation mode exists in the kernel and reaches 3e-14 relative
