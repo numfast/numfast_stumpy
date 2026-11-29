@@ -4,7 +4,7 @@ import { ecgLike, randomWalk, sensorBatch } from './lib/synth.js';
 import { parseFile } from './lib/parsers.js';
 import { initI18n, setLang, getLang, t, apply } from './lib/i18n.js';
 import { Chart } from './lib/chart.js';
-import { runChecks } from './lib/tests.js';
+import { runChecks, runPrecision } from './lib/tests.js';
 import { topMatches, profileStats, repeatShare, lowest } from './lib/analysis.js';
 
 const $ = (id) => document.getElementById(id);
@@ -72,10 +72,20 @@ function renderDevice() {
   const l = state.gpu.limits();
   const a = state.gpu.adapterLimits();
   const mb = (v) => `${(v / 1048576).toFixed(0)} MB`;
+  const wasmOk = (() => {
+    try { return typeof WebAssembly === 'object' && WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])); }
+    catch { return false; }
+  })();
+  const platform = navigator.userAgentData?.platform || navigator.platform || '—';
+  const mem = navigator.deviceMemory ? `${navigator.deviceMemory} GB (оценка)` : '—';
+
   $('device-info').innerHTML = [
     [t('device.adapter'), deviceLabel()],
     [t('device.browser'), browserOs()],
-    [t('device.cores'), String(navigator.hardwareConcurrency || '—')],
+    [t('device.platform'), platform],
+    [t('device.cpu'), `${navigator.hardwareConcurrency || '—'} ${t('device.threads')}`],
+    [t('device.ram'), mem],
+    [t('device.wasm'), wasmOk ? 'WebAssembly ✓' : '—'],
     [t('device.maxBuffer'), mb(l.maxBuffer)],
     [t('device.maxBinding'), mb(l.maxBinding)],
     [t('device.shared'), `${(l.workgroupStorage / 1024).toFixed(0)} KB`],
@@ -632,19 +642,33 @@ $('clear-gallery').addEventListener('click', () => {
 // ---------- device checks ----------------------------------------------------
 let checksRan = null;
 
-function renderChecks(rows, ms) {
+function renderChecks(rows, elapsedMs) {
   const box = $('checks-result');
   if (!rows) { box.innerHTML = ''; return; }
   const passed = rows.filter((r) => r.pass).length;
   const head = `<div class="verdict">${t(passed === rows.length ? 'checks.passed' : 'checks.failed', {
-    n: passed, total: rows.length, ms: ms.toFixed(0),
+    n: passed, total: rows.length, ms: elapsedMs.toFixed(0),
   })}</div>`;
+  const msCell = (v) => (v === null || v === undefined ? '—' : ms(v));
   const table = `<table class="tbl"><thead><tr>` +
-    `<th>${t('checks.name')}</th><th>${t('checks.detail')}</th><th></th></tr></thead><tbody>` +
-    rows.map((r) => `<tr><td>${r.name}</td><td>${r.detail}</td>` +
-      `<td class="${r.pass ? 'hit' : ''}">${r.pass ? 'PASS' : 'FAIL'}</td></tr>`).join('') +
+    `<th>${t('checks.name')}</th><th>${t('checks.gpu')}</th><th>${t('checks.cpu')}</th>` +
+    `<th>${t('checks.detail')}</th><th></th></tr></thead><tbody>` +
+    rows.map((r) => `<tr><td>${r.name}</td><td>${msCell(r.gpuMs)}</td><td>${msCell(r.cpuMs)}</td>` +
+      `<td>${r.detail}</td><td class="${r.pass ? 'hit' : ''}">${r.pass ? 'PASS' : 'FAIL'}</td></tr>`).join('') +
     '</tbody></table>';
   box.innerHTML = head + table;
+  if (state.precision) box.innerHTML += renderPrecision(state.precision);
+}
+
+function renderPrecision(rows) {
+  const msCell = (v) => (v === null || v === undefined ? '—' : ms(v));
+  return `<h4 class="mt">${t('checks.precision')}</h4>` +
+    `<p class="note">${t('checks.precisionLead')}</p>` +
+    `<table class="tbl"><thead><tr><th>${t('checks.name')}</th>` +
+    `<th>${t('checks.time')}</th><th>${t('checks.detail')}</th><th></th></tr></thead><tbody>` +
+    rows.map((r) => `<tr><td>${r.name}</td><td>${msCell(r.gpuMs ?? r.cpuMs)}</td>` +
+      `<td>${r.detail}</td><td class="${r.pass ? 'hit' : 'fail'}">${r.pass ? 'PASS' : 'FAIL'}</td></tr>`).join('') +
+    '</tbody></table>';
 }
 
 $('run-checks').addEventListener('click', async () => {
@@ -654,8 +678,10 @@ $('run-checks').addEventListener('click', async () => {
   const t0 = performance.now();
   try {
     const rows = await runChecks(state.gpu);
+    state.precision = await runPrecision(state.gpu);
     checksRan = rows;
-    renderChecks(rows, performance.now() - t0);
+    state.checksMs = performance.now() - t0;
+    renderChecks(rows, state.checksMs);
     $('checks-status').textContent = '';
   } catch (e) {
     $('checks-status').textContent = t('single.error', { msg: e.message });
@@ -681,7 +707,7 @@ window.addEventListener('nf-lang', () => {
   renderSingle();
   renderBatch();
   renderGallery();
-  if (checksRan) renderChecks(checksRan, 0);
+  if (checksRan) renderChecks(checksRan, state.checksMs || 0);
   chart.setHint(t('chart.hint'));
   if (state.single) {
     const label = state.single.task === 'nn' ? t('task.nn') : t(`task.${state.single.task}`);
