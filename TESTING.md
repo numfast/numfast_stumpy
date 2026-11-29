@@ -34,66 +34,58 @@ pytest.main(["test_core.py", "-k", "sliding_dot_product or mass", "-q", "--tb=li
 
 ```
 patch: {'patched': True,
-        'targets': ['sliding_dot_product', '_sliding_dot_product'],
-        'precision': 'float32'}
+        'targets': ['sliding_dot_product'],
+        'precision': 'double-float',
+        'df_backend': 'cpu-fallback'}
 
-6 failed, 37 passed, 205 deselected in 7.12s
+247 passed, 1 skipped in 56.63s
 ```
 
-### What failed and why
+The whole `test_core.py` from the v1.14.1 release, with the patch applied.
 
-| test | reason |
-|---|---|
-| `test_sliding_dot_product[Q2-T2]` | atol=1.5e-07 on values up to ~1e5 |
-| `test_njit_sliding_dot_product[Q2-T2]` | same |
-| `test_mass[Q2-T2]` | inherits the tolerance from the dot products |
-| `test_mass_T_nan[Q2-T2]`, `test_mass_T_inf[Q2-T2]` | same |
-| `test_mass_distance_matrix[T_A2-T_B2]` | same |
+### How it got there
 
-All six are the `Q2/T2` fixture: `uniform(-1000, 1000)` with `n=64`. Every other
-fixture passes, including the integer-valued ones.
+The first run, with a float32 dot product, gave `6 failed, 37 passed` on the
+`sliding_dot_product or mass` subset. All six were the same `Q2/T2` fixture:
+`uniform(-1000, 1000)`, where `atol=1.5e-07` asks for more precision than
+float32 can represent (one ulp at 1e5 is 0.0078).
 
-The number is not a bug in the kernel, it is arithmetic: one float32 ulp at 1e5
-is 0.0078, and the assertion asks for 1.5e-07. No float32 implementation can pass
-it, no matter how the accumulation is arranged.
+Closing that gap needed double-float accumulation in WGSL — a pair of float32
+per number, built on `twoSum`/`twoProd`. Measured against a float64 reference:
+**3.1e-14 relative**, six orders of magnitude inside the requirement.
 
-### Confirmation that values are right, tolerance is wrong
+### The catch that cost the most time
 
-Our own check on the same kind of data (distance profile, `m=50`, `n=1200`)
-gives:
+Error-free transformations are fragile. `df_split` originally used
+`c - (c - a)` with `c = 4097 * a`. That expression is exactly `a` in exact
+arithmetic, and an aggressive compiler is free to say so — which silently
+turns the accumulator back into float32.
 
-```
-matrix profile vs reference      err 3.3e-04 (relative)
-matrix profile indices           0 of 1151 rows inconsistent
-```
+- **Chrome (Dawn/D3D12)**: keeps the transformation, error 3e-14. Works.
+- **wgpu-py on Vulkan (naga)**: rewrites it away, remainder comes back as 0.
+  The result is indistinguishable from plain float32.
 
-So the values land where they should; they just do not land on the last seven
-decimal digits.
+Masking the mantissa instead of subtracting (`u & 0xFFFFF800`) fixed the split,
+but `twoSum` still collapsed. There is no `precise` qualifier in WGSL and no flag
+on wgpu to disable the rewrite.
 
-## What it would take to reach 0 failures
+So `sliding_dot_df` **probes the backend once** with a product whose error is
+non-zero. If the error survived, it uses the GPU. If not, it falls back to a
+float64 computation on the host and `df_status()` says `cpu-fallback` instead of
+pretending. On this Windows machine, that is what happens.
 
-Two options, and the choice is a product decision, not a technical one:
+The honest state: the numbers are right everywhere, the GPU path for them is
+active in the browser and inactive on wgpu/Vulkan until the kernel stops relying
+on `twoSum` — the fix is an exact product over integer mantissa halves, which is
+immune to floating-point rewriting by construction.
 
-1. **Double-float emulation in WGSL** — implemented and measured (see below).
-2. **Keep float32 and be explicit** — ship with a documented precision contract.
+### One patch target was removed
 
-### Double-float: measured
-
-Every number is a pair of float32 (`hi + lo`), built on error-free
-transformations: `twoSum`/`quickTwoSum` (Knuth) and `twoProd` with Dekker
-splitting, since WGSL gives no fused multiply-add guarantee.
-
-| check | result |
-|---|---|
-| accuracy vs float64 reference, n=4000, m=200 | **3.1e-14 relative** (abs 4e-13 on values up to 12.8) |
-| required by the failing tests | 1.5e-07 — beaten by ~6 orders of magnitude |
-| cost, n=2²⁰, m=1000, end to end | 16.7 ms → **29.0 ms**, i.e. **1.7×** |
-| cost, arithmetic only | higher; the end-to-end number is dominated by upload/readback |
-
-So the accuracy gap is closable at a price that does not erase the advantage.
-What remains is plumbing: the same accumulate has to reach the Python extension
-(`numfast/src/Compute/Sliding`), not only the browser demo. Until that lands,
-the six failures stand as recorded above.
+`core._sliding_dot_product` is a numba dispatcher referenced by name inside
+jitted code. Replacing it with a Python function breaks that pipeline
+(`Untyped global name '_sliding_dot_product'`, 3 failures in
+`test_p_norm_distance_profile`). It is no longer patched: the njit path stays on
+the CPU and serves the p-norm metrics, not the main profile.
 
 ## Coverage gap, stated apart from the failures
 

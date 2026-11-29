@@ -48,10 +48,13 @@ def _kernel():
 
 
 def sliding_dot_product(Q, T):
-    """Drop-in replacement for stumpy.core.sliding_dot_product."""
-    T = np.asarray(T, dtype=np.float32)
-    Q = np.asarray(Q, dtype=np.float32)
-    return np.asarray(_kernel().sliding_dot(T, Q), dtype=np.float64)
+    """Drop-in replacement for stumpy.core.sliding_dot_product.
+
+    Uses the double-float kernel so the result matches a float64 pipeline.
+    Where the shader compiler rewrites the error-free transformations away,
+    NumFast falls back to a float64 host path — same numbers, no GPU.
+    """
+    return np.asarray(_kernel().sliding_dot_df(T, Q), dtype=np.float64)
 
 
 def mass(Q, T, M_T=None, Sigma_T=None, **kwargs):
@@ -96,14 +99,22 @@ def patch() -> dict:
         targets.append(name)
 
     _swap(core, "sliding_dot_product")
-    _swap(core, "_sliding_dot_product")
+    # `_sliding_dot_product` is a numba dispatcher referenced by name inside
+    # jitted code; replacing it with a Python function breaks that pipeline
+    # ("Untyped global name"). The njit path stays on the CPU — it serves the
+    # p-norm metrics, not the main profile.
 
     mod = sys.modules.get("stumpy.mass")
     if mod is not None:
         _swap(mod, "sliding_dot_product")
 
     _state["patched"] = True
-    return {"patched": True, "targets": targets, "precision": "float32"}
+    return {
+        "patched": True,
+        "targets": targets,
+        "precision": "double-float",
+        "df_backend": _kernel().df_status(),
+    }
 
 
 def unpatch() -> dict:

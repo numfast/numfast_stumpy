@@ -13,20 +13,25 @@ import stumpy
 mp = stumpy.mass(Q, T)      # unchanged API, computed by NumFast on the GPU
 ```
 
-`patch()` swaps three names and returns a small report:
+`patch()` swaps two names and returns a small report:
 
 ```
 {'patched': True,
- 'targets': ['sliding_dot_product', '_sliding_dot_product'],
- 'precision': 'float32'}
+ 'targets': ['sliding_dot_product'],
+ 'precision': 'double-float',
+ 'df_backend': 'gpu' | 'cpu-fallback'}
 ```
+
+`df_backend` is measured, not assumed: the package probes the shader compiler
+and falls back to a float64 host path when the compiler rewrites the error-free
+transformations away. See `TESTING.md`.
 
 ## What is replaced
 
 | name | why |
 |---|---|
 | `stumpy.core.sliding_dot_product` | the hot primitive inside `mass`, `stump` and most of the library |
-| `stumpy.core._sliding_dot_product` | its numba twin, used on some paths |
+| ~~`stumpy.core._sliding_dot_product`~~ | **not patched**: it is a numba dispatcher, and swapping it breaks jitted callers |
 | `stumpy.mass.sliding_dot_product` | `mass.py` binds the function at import time, so it needs its own swap |
 
 Everything else keeps STUMPY's own code. Chains (`allc`, `atsc`), segmentation
