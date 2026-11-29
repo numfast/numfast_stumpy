@@ -89,20 +89,25 @@ try {
   }
   await call('Runtime.enable');
 
-  const expr = `(async () => {
-    const el = document.getElementById('out');
-    for (let i = 0; i < 240; i++) {
-      const t = el ? el.textContent.trim() : '';
-      if (t.startsWith('{')) return t;
-      await new Promise(r => setTimeout(r, 250));
+  // Poll a short expression instead of holding one long promise: a page that
+  // is still settling swaps execution contexts and would kill the await.
+  let text = '';
+  for (let i = 0; i < 240; i++) {
+    try {
+      const r = await call('Runtime.evaluate', {
+        expression: "document.getElementById('out') ? document.getElementById('out').textContent : ''",
+        returnByValue: true,
+      });
+      text = r.result?.value || '';
+      if (text.trim().startsWith('{')) break;
+    } catch {
+      // context swap while loading; try again
     }
-    return 'TIMEOUT: ' + (el ? el.textContent.slice(0, 300) : 'no element');
-  })()`;
+    await sleep(250);
+  }
 
-  const res = await call('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
-  const text = res.result?.value ?? '';
-  if (text.startsWith('TIMEOUT')) {
-    console.error(text);
+  if (!text.trim().startsWith('{')) {
+    console.error('TIMEOUT: ' + text.slice(0, 300));
     process.exitCode = 2;
   } else {
     const parsed = JSON.parse(text);

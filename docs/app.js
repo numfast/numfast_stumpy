@@ -190,6 +190,20 @@ function analyse(task, values, m, extra = {}) {
 
 function fmtIdx(v) { return num(Math.round(v)); }
 
+// Every position in the panel is a link: clicking centres the chart on it.
+function jump(pos) {
+  return `<a href="#" class="jump" data-focus="${Math.round(pos)}">${fmtIdx(pos)}</a>`;
+}
+
+$('result-panel').addEventListener('click', (e) => {
+  const a = e.target.closest('.jump');
+  if (!a) return;
+  e.preventDefault();
+  const pos = Number(a.dataset.focus);
+  const m = state.single?.m || 100;
+  chart.focus(pos, pos + m);
+});
+
 function renderResults() {
   const r = state.single;
   const box = $('result-panel');
@@ -200,22 +214,22 @@ function renderResults() {
 
   if (a.kind === 'dot') {
     parts.push(`<h4>${t('res.title')}</h4>
-      <div class="verdict">${t('res.head.dot', { pos: fmtIdx(a.pos) })}</div>`);
+      <div class="verdict">${t('res.head.dot', { pos: jump(a.pos) })}</div>`);
   } else if (a.kind === 'stats') {
     parts.push(`<h4>${t('res.title')}</h4>
       <div class="verdict">${t('res.head.stats', {
-        min: a.min.toFixed(3), pmin: fmtIdx(a.minIdx),
-        max: a.max.toFixed(3), pmax: fmtIdx(a.maxIdx),
+        min: a.min.toFixed(3), pmin: jump(a.minIdx),
+        max: a.max.toFixed(3), pmax: jump(a.maxIdx),
       })}</div>`);
   } else {
     parts.push(`<h4>${t('res.title')} — ${t('res.head.mass')}</h4>`);
     parts.push(`<div class="verdict">${t('res.template', { a: 0, b: m - 1, m })} · ` +
       `${t('res.repeats', { n: a.matches.length })}<br>` +
-      `${t('res.anomaly', { pos: fmtIdx(a.stats.maxIdx), dist: a.stats.max.toFixed(3) })}<br>` +
+      `${t('res.anomaly', { pos: jump(a.stats.maxIdx), dist: a.stats.max.toFixed(3) })}<br>` +
       `${t('res.share', { t: DIST_THRESHOLD.toFixed(1), pct: pct(a.share) })}</div>`);
     if (a.matches.length) {
       parts.push(`<table class="tbl"><thead><tr><th>${t('res.th.pos')}</th><th>${t('res.th.dist')}</th></tr></thead><tbody>` +
-        a.matches.map((p) => `<tr><td class="hit">${fmtIdx(p.i)}</td><td>${p.v.toFixed(4)}</td></tr>`).join('') +
+        a.matches.map((p) => `<tr><td class="hit">${jump(p.i)}</td><td>${p.v.toFixed(4)}</td></tr>`).join('') +
         `</tbody></table>`);
     } else {
       parts.push(`<p class="note">${t('res.none')}</p>`);
@@ -229,13 +243,13 @@ function renderResults() {
 function renderMarkers(r, a) {
   const m = r.m;
   if (a.kind === 'profile') {
-    const marks = [{ start: 0, end: m, color: 'rgba(110,231,183,0.20)' }];
-    for (const p of a.matches) marks.push({ start: p.i, end: p.i + m, color: 'rgba(78,161,255,0.20)' });
-    marks.push({ start: a.stats.maxIdx, end: a.stats.maxIdx + m, color: 'rgba(251,191,36,0.18)' });
+    const marks = [{ start: 0, end: m, color: 'rgba(110,231,183,0.20)', dot: '#6ee7b7' }];
+    for (const p of a.matches) marks.push({ start: p.i, end: p.i + m, color: 'rgba(78,161,255,0.20)', dot: '#4ea1ff' });
+    marks.push({ start: a.stats.maxIdx, end: a.stats.maxIdx + m, color: 'rgba(251,191,36,0.18)', dot: '#fbbf24' });
     chart.setMarkers(marks);
   } else if (a.kind === 'stats' || a.kind === 'dot') {
     const pos = a.kind === 'dot' ? a.pos : a.maxIdx;
-    chart.setMarkers([{ start: pos, end: pos + m, color: 'rgba(110,231,183,0.20)' }]);
+    chart.setMarkers([{ start: pos, end: pos + m, color: 'rgba(110,231,183,0.20)', dot: '#6ee7b7' }]);
   } else {
     chart.setMarkers([]);
   }

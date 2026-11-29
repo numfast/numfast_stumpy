@@ -119,6 +119,19 @@ const script = `(async () => {
   await new Promise((r) => setTimeout(r, 120));
   const spanReset = window.__chart.x1 - window.__chart.x0;
 
+  // clicking a position in the result panel must centre the chart on it
+  const link = document.querySelector('#result-panel .jump');
+  const target = Number(link.dataset.focus);
+  link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 150));
+  const jumpView = {
+    target,
+    x0: window.__chart.x0,
+    x1: window.__chart.x1,
+    span: window.__chart.x1 - window.__chart.x0,
+    m: window.__nf.single.m,
+  };
+
   document.querySelector('[data-task="nn"]').click();
   await wait(() => window.__nf.single && window.__nf.single.task === 'nn');
   const nn = { index: window.__nf.single.nnIndex, dist: window.__nf.single.nnDist };
@@ -158,6 +171,7 @@ const script = `(async () => {
     sensors: { afterFirst, afterSecond },
     single, nn, batch, chips,
     chart: { spanBefore, spanAfter, x0Before, x0After, spanReset },
+    jump: jumpView,
     galleryRows: document.querySelectorAll('#gallery tbody tr').length,
   };
 })()`;
@@ -206,7 +220,9 @@ try {
     && Math.abs(out.chart.x0After - out.chart.x0Before) > 0.5
     && out.chart.spanReset > out.chart.spanAfter
     && out.single.resultRows > 0
-    && out.batch.resultRows > 0;
+    && out.batch.resultRows > 0
+    && Math.abs((out.jump.x0 + out.jump.x1) / 2 - (out.jump.target + out.jump.m / 2)) < out.jump.m
+    && out.jump.span > out.jump.m * 0.8;
   process.exitCode = ok ? 0 : 1;
   ws.close();
 } catch (e) {

@@ -63,6 +63,19 @@ export class Chart {
     this.draw();
   }
 
+  // Jump to a region: it fills ~90% of the plot width, centred.
+  focus(start, end) {
+    if (!this.data) return;
+    const n = this.data.length;
+    const width = Math.max(2, end - start);
+    const span = Math.max(MIN_SPAN, Math.min(n - 1, width / 0.9));
+    const center = (start + end) / 2;
+    this.x0 = center - span / 2;
+    this.x1 = this.x0 + span;
+    this._clamp();
+    this.draw();
+  }
+
   reset() {
     if (!this.data) return;
     this.x0 = 0;
@@ -435,6 +448,14 @@ export class Chart {
     ctx.fillRect(wx0, oy, Math.max(2, wx1 - wx0), oh);
     ctx.strokeStyle = '#4ea1ff';
     ctx.strokeRect(wx0 + 0.5, oy + 0.5, Math.max(2, wx1 - wx0) - 1, oh - 1);
+
+    // marker dots on the overview: where the template, repeats and anomaly are
+    for (const mk of this.markers) {
+      if (!mk.dot) continue;
+      const cx = PAD.left + (((mk.start + mk.end) / 2) / (d.length - 1)) * plotW;
+      ctx.fillStyle = mk.dot;
+      ctx.fillRect(Math.round(cx) - 1, oy, 3, oh);
+    }
 
     if (this.hint) {
       ctx.fillStyle = '#5f6b7d';
