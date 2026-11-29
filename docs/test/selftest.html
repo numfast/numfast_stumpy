@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><title>NumFast WebGPU self-test</title></head>
+<body>
+<pre id="out">running…</pre>
+<script type="module">
+import { Gpu } from '../lib/gpu.js';
+import { dot as cpuDot, distanceProfile as cpuMass, argmin as cpuArgmin, maxAbsDiff, maxAbs } from '../lib/reference.js';
+import { ecgLike, sensorBatch, rng } from '../lib/synth.js';
+import { parseDelimited, parseNpy } from '../lib/parsers.js';
+
+const checks = [];
+const add = (name, pass, value, detail = '') => checks.push({ name, pass: !!pass, value, detail });
+const rel = (a, b) => (maxAbs(b) > 0 ? maxAbsDiff(a, b) / maxAbs(b) : maxAbsDiff(a, b));
+
+function npyBytes(arr, descr) {
+  const header = `{'descr': '${descr}', 'fortran_order': False, 'shape': (${arr.length},), }`;
+  const pad = 64 - ((10 + header.length + 1) % 64);
+  const head = header + ' '.repeat(pad) + '\n';
+  const enc = new TextEncoder().encode(head);
+  const buf = new Uint8Array(10 + enc.length + arr.byteLength);
+  buf.set([0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59, 1, 0], 0);
+  new DataView(buf.buffer).setUint16(8, enc.length, true);
+  buf.set(enc, 10);
+  buf.set(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength), 10 + enc.length);
+  return buf.buffer;
+}
+
+async function main() {
+  const out = { ok: false, checks, device: null };
+  let gpu;
+  try {
+    gpu = await Gpu.create();
+    out.device = { label: gpu.adapterLabel(), limits: gpu.limits() };
+    add('adapter', true, gpu.adapterLabel());
+  } catch (e) {
+    add('adapter', false, e.message);
+    document.getElementById('out').textContent = JSON.stringify(out, null, 1);
+    return;
+  }
+
+  // 1. sliding dot product vs float64 reference
+  try {
+    const T = ecgLike(5000, 3);
+    const Q = T.subarray(0, 100);
+    const r = await gpu.dot(T, Q);
+    const ref = cpuDot(T.subarray(0, 5000), Q);
+    const e = rel(r.out, ref);
+    add('dot vs reference', e < 1e-4, e, `n=5000 m=100 out=${r.out.length} err=${e.toExponential(2)}`);
+  } catch (e) {
+    add('dot vs reference', false, e.message);
+  }
+
+  // 2. distance profile vs reference (continuous data)
+  try {
+    const T = ecgLike(4000, 5);
+    const Q = T.subarray(0, 80);
+    const r = await gpu.mass(T, Q, { d: true, mean: true, std: true });
+    const ref = cpuMass(T, Q);
+    const ed = rel(r.d, ref.d);
+    const em = rel(r.mean, ref.mean);
+    add('mass distance profile', ed < 1e-3, ed, `err=${ed.toExponential(2)}`);
+    add('mass rolling mean', em < 1e-4, em, `err=${em.toExponential(2)}`);
+  } catch (e) {
+    add('mass distance profile', false, e.message);
+  }
+
+  // 3. constant-subsequence rules
+  try {
+    const T = new Float32Array(3000).fill(0.25);
+    const Q = T.subarray(0, 100);
+    const r = await gpu.mass(T, Q, { d: true });
+    const flat = r.d.every((v) => Math.abs(v) < 1e-6);
+    add('constant series -> zero profile', flat, r.d[0], `d[0]=${r.d[0]}`);
+  } catch (e) {
+    add('constant series -> zero profile', false, e.message);
+  }
+
+  // 4. nearest neighbour matches argmin of the reference
+  try {
+    const T = ecgLike(6000, 9);
+    const Q = T.subarray(0, 120);
+    const r = await gpu.nearest(T, Q);
+    const ref = cpuMass(T, Q);
+    const a = cpuArgmin(ref.d);
+    add('nearest neighbour index', Math.abs(r.index - a.index) <= 2, `${r.index} vs ${a.index}`,
+        `dist ${r.distance.toFixed(5)} vs ${a.distance.toFixed(5)}`);
+  } catch (e) {
+    add('nearest neighbour index', false, e.message);
+  }
+
+  // 5. batch completeness
+  try {
+    const series = sensorBatch(4, 3000);
+    const windows = [50, 100, 200];
+    const r = await gpu.batch(series, windows);
+    const expected = series.length * windows.length;
+    const lengthsOk = r.profiles.every((p) => p.d.length === 3000 - p.m + 1);
+    add('batch task count', r.tasks === expected, `${r.tasks}/${expected}`);
+    add('batch output lengths', lengthsOk, `${r.profiles.length} profiles`);
+  } catch (e) {
+    add('batch task count', false, e.message);
+  }
+
+  // 6. parsers
+  try {
+    const csv = 't,a,b\n0,1,10\n1,2,11\n2,3,12\n3,4,13\n4,5,14\n5,6,15\n6,7,16\n7,8,17\n8,9,18\n';
+    const cols = parseDelimited(csv, 'x.csv');
+    add('csv parser', cols.length === 3 && cols[0].values.length === 9, `${cols.length} cols`);
+  } catch (e) {
+    add('csv parser', false, e.message);
+  }
+
+  try {
+    const arr = Float32Array.from({ length: 16 }, (_, i) => i * 0.5);
+    const cols = parseNpy(npyBytes(arr, '<f4'), 'x.npy');
+    const ok = cols.length === 1 && cols[0].values.length === 16 && Math.abs(cols[0].values[5] - 2.5) < 1e-6;
+    add('npy parser', ok, `${cols[0]?.values?.length} values`);
+  } catch (e) {
+    add('npy parser', false, e.message);
+  }
+
+  // 7. self-match distance floor (float32 limitation, reported not hidden)
+  try {
+    const T = ecgLike(20000, 13);
+    const Q = T.subarray(0, 1000);
+    const r = await gpu.mass(T, Q, { d: true });
+    const floor = r.d[0];
+    add('self-match distance floor', floor < 0.05, Number(floor.toFixed(5)),
+        `d[0]=${floor.toFixed(5)} (0.0 в float64, это floor точности f32)`);
+  } catch (e) {
+    add('self-match distance floor', false, e.message);
+  }
+
+  // 8. timing probe on a realistic size
+  try {
+    const T = ecgLike(1 << 20, 17);
+    const Q = T.subarray(0, 1000);
+    await gpu.mass(T, Q, { d: true });
+    const t0 = performance.now();
+    const r = await gpu.mass(T, Q, { d: true });
+    const total = performance.now() - t0;
+    add('timing n=2^20 m=1000', true, Number(total.toFixed(1)),
+        `всего ${total.toFixed(1)} мс (загрузка ${r.stages.upload.toFixed(1)} + счёт ${r.stages.dispatch.toFixed(1)} + вычитка ${r.stages.readback.toFixed(1)})`);
+  } catch (e) {
+    add('timing n=2^20 m=1000', false, e.message);
+  }
+
+  // 7. chunking: force a tiny per-pass cap and compare with the single-pass result
+  try {
+    const T = ecgLike(5000, 21);
+    const Q = T.subarray(0, 100);
+    const full = await gpu.mass(T, Q, { d: true });
+    const fullDot = await gpu.dot(T, Q);
+    const realCap = gpu.maxOutPerChunk.bind(gpu);
+    gpu.maxOutPerChunk = () => 700;
+    const chunked = await gpu.mass(T, Q, { d: true });
+    const chunkedDot = await gpu.dot(T, Q);
+    gpu.maxOutPerChunk = realCap;
+    const e1 = rel(chunked.d, full.d);
+    const e2 = rel(chunkedDot.out, fullDot.out);
+    add('chunked mass == single pass', e1 < 1e-6 && chunked.chunks > 1,
+        `${chunked.chunks} chunks, err ${e1.toExponential(1)}`);
+    add('chunked dot == single pass', e2 < 1e-6 && chunkedDot.chunks > 1,
+        `${chunkedDot.chunks} chunks, err ${e2.toExponential(1)}`);
+  } catch (e) {
+    add('chunked mass == single pass', false, e.message);
+  }
+
+  out.ok = checks.every((c) => c.pass);
+  document.getElementById('out').textContent = JSON.stringify(out, null, 1);
+}
+
+main();
+</script>
+</body>
+</html>

@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>NumFast · GPU без CUDA — демо в браузере</title>
+<meta name="description" content="Одни и те же WGSL-ядра NumFast: Python, JavaScript, WebAssembly, браузер. Скользящее скалярное произведение, профиль расстояний, батч по сотням рядов. Без CUDA, без установки." />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="topbar">
+      <div class="brand">NumFast</div>
+      <div class="lang" role="group" aria-label="Language">
+        <button data-lang="ru">RU</button>
+        <button data-lang="en">EN</button>
+      </div>
+    </div>
+    <h1 data-i18n="hero.h1"></h1>
+    <p class="lead" data-i18n="hero.lead"></p>
+    <div class="badges">
+      <span>Python</span><span>JavaScript</span><span>WebAssembly</span><span>WebGPU</span>
+      <span>Windows</span><span>macOS</span><span>Linux</span><span>Android</span><span>iOS</span>
+    </div>
+    <p class="note" data-i18n="hero.note"></p>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="card">
+    <h2 data-i18n="device.title"></h2>
+    <div class="kv" id="device-info"></div>
+    <p class="note" id="device-note"></p>
+  </section>
+
+  <section class="card">
+    <h2 data-i18n="data.title"></h2>
+    <div class="row">
+      <button data-gen="ecg" class="btn" data-i18n="data.genEcg"></button>
+      <button data-gen="walk" class="btn" data-i18n="data.genWalk"></button>
+      <button data-gen="batch" class="btn" data-i18n="data.genBatch"></button>
+      <button id="clear-data" class="btn danger" data-i18n="gallery.clear"></button>
+    </div>
+    <div class="row">
+      <label class="file">
+        <input type="file" id="file-input" multiple accept=".csv,.txt,.tsv,.npy,.json" />
+        <span data-i18n="data.upload"></span>
+      </label>
+    </div>
+    <div id="series-list" class="chips"></div>
+    <p class="note" id="data-note" data-i18n="data.hint"></p>
+  </section>
+
+  <section class="card howto">
+    <h2 data-i18n="howto.title"></h2>
+    <ol class="steps">
+      <li data-i18n="howto.s1"></li>
+      <li data-i18n="howto.s2"></li>
+      <li data-i18n="howto.s3"></li>
+    </ol>
+    <p class="note" data-i18n="howto.note"></p>
+  </section>
+
+  <section class="card">
+    <h2 data-i18n="single.title"></h2>
+    <div class="row controls">
+      <label><span data-i18n="single.series"></span> <select id="series-select"></select></label>
+      <label><span data-i18n="single.window"></span> <input type="number" id="window-input" value="100" min="2" max="8192" step="1" /></label>
+    </div>
+    <div class="row">
+      <button class="btn primary" data-task="dot" data-i18n="single.dot"></button>
+      <button class="btn primary" data-task="mass" data-i18n="single.mass"></button>
+      <button class="btn primary" data-task="stats" data-i18n="single.stats"></button>
+      <button class="btn primary" data-task="nn" data-i18n="single.nn"></button>
+    </div>
+    <div id="single-status" class="status"></div>
+    <div class="grid">
+      <div><span class="k" data-i18n="single.gpu"></span><b id="r-gpu">—</b></div>
+      <div><span class="k" data-i18n="single.cpu"></span><b id="r-cpu">—</b></div>
+      <div><span class="k" data-i18n="single.speed"></span><b id="r-speed">—</b></div>
+      <div><span class="k" data-i18n="single.err"></span><b id="r-err">—</b></div>
+    </div>
+    <div id="stage-breakdown" class="note"></div>
+    <div id="result-panel" class="result"></div>
+    <canvas id="plot" width="900" height="220"></canvas>
+  </section>
+
+  <section class="card">
+    <h2 data-i18n="batch.title"></h2>
+    <p class="note" data-i18n="batch.lead"></p>
+    <div class="row controls">
+      <label><span data-i18n="batch.count"></span> <input type="number" id="batch-count" value="20" min="1" max="200" /></label>
+      <label><span data-i18n="batch.len"></span> <input type="number" id="batch-len" value="20000" min="1000" max="1000000" /></label>
+      <label><span data-i18n="batch.windows"></span> <input type="text" id="batch-windows" value="50,100,200,400" /></label>
+    </div>
+    <div class="row">
+      <button class="btn primary" id="run-batch" data-i18n="batch.run"></button>
+      <button class="btn" id="run-batch-one" data-i18n="batch.runOne"></button>
+    </div>
+    <div id="batch-status" class="status"></div>
+    <div class="grid">
+      <div><span class="k" data-i18n="batch.tasks"></span><b id="b-tasks">—</b></div>
+      <div><span class="k" data-i18n="batch.batchMs"></span><b id="b-batch">—</b></div>
+      <div><span class="k" data-i18n="batch.oneMs"></span><b id="b-single">—</b></div>
+      <div><span class="k" data-i18n="batch.gain"></span><b id="b-gain">—</b></div>
+    </div>
+    <div id="batch-detail" class="note"></div>
+    <div id="batch-result" class="result"></div>
+  </section>
+
+  <section class="card">
+    <h2 data-i18n="gallery.title"></h2>
+    <p class="note" data-i18n="gallery.lead"></p>
+    <div class="row">
+      <button class="btn" id="share-last" data-i18n="gallery.copy"></button>
+      <button class="btn" id="export-gallery" data-i18n="gallery.export"></button>
+      <label class="file">
+        <input type="file" id="import-gallery" accept=".json" />
+        <span data-i18n="gallery.import"></span>
+      </label>
+      <button class="btn danger" id="clear-gallery" data-i18n="gallery.clear"></button>
+    </div>
+    <div id="gallery"></div>
+  </section>
+
+  <section class="card about">
+    <h2 data-i18n="about.title"></h2>
+    <p data-i18n="about.p1" data-i18n-html="1"></p>
+    <pre><code>numfast/src/Compute/Sliding/
+├── Sliding.toml        name, version, alias, mods
+├── Sliding.py          from _lib... + setup(kernel)
+└── _lib/sliding.py     WGSL + host code
+
+kernel.sliding_dot(T, Q)   # appeared after mounting</code></pre>
+    <p data-i18n="about.p2"></p>
+    <h3 data-i18n="about.why"></h3>
+    <p data-i18n="about.p3"></p>
+    <h3 data-i18n="about.measured"></h3>
+    <table class="tbl">
+      <thead><tr>
+        <th data-i18n="about.th1"></th>
+        <th data-i18n="about.th2"></th>
+        <th data-i18n="about.th3"></th>
+        <th data-i18n="about.th4"></th>
+      </tr></thead>
+      <tbody>
+        <tr><td>n=2²⁰, m=100</td><td>5.4 ms</td><td>289 ms</td><td>54×</td></tr>
+        <tr><td>n=2²⁰, m=1000</td><td>7.7 ms</td><td>871 ms</td><td>114×</td></tr>
+        <tr><td>n=2²², m=1000</td><td>26.2 ms</td><td>3261 ms</td><td>125×</td></tr>
+        <tr><td>n=2²², m=5000</td><td>59.2 ms</td><td>13973 ms</td><td>236×</td></tr>
+      </tbody>
+    </table>
+    <p class="note" data-i18n="about.accuracy"></p>
+    <h3 data-i18n="about.memory"></h3>
+    <p data-i18n="about.p4"></p>
+    <h3 data-i18n="about.limits"></h3>
+    <ul class="note">
+      <li data-i18n="about.l1"></li>
+      <li data-i18n="about.l2"></li>
+      <li data-i18n="about.l3"></li>
+      <li data-i18n="about.l4"></li>
+    </ul>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <span data-i18n="footer.left"></span>
+  <span id="build-info"></span>
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

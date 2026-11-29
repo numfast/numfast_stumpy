@@ -1,0 +1,212 @@
+// NumFast WebGPU demo — WGSL kernels.
+// The same mathematics as numfast/src/Compute/Sliding/_lib/sliding.py:
+// a workgroup of 256 threads produces 256 consecutive outputs, the T tile is
+// loaded into workgroup memory once and reused by all threads.
+
+export const BLOCK = 256;
+export const CMAX = 1024;
+
+export const DOT_WGSL = /* wgsl */ `
+struct Params { n: u32, m: u32, nout: u32, nchunks: u32 };
+@group(0) @binding(0) var<storage, read> T: array<f32>;
+@group(0) @binding(1) var<storage, read> Q: array<f32>;
+@group(0) @binding(2) var<storage, read_write> O: array<f32>;
+@group(0) @binding(3) var<uniform> P: Params;
+
+const BLOCK: u32 = 256u;
+const CMAX: u32 = 1024u;
+
+var<workgroup> sT: array<f32, BLOCK + CMAX>;
+var<workgroup> sQ: array<f32, CMAX>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_index) li: u32,
+        @builtin(workgroup_id) wid: vec3<u32>) {
+  let base = wid.x * BLOCK;
+  var a0 = 0.0; var a1 = 0.0; var a2 = 0.0; var a3 = 0.0;
+
+  for (var c = 0u; c < P.nchunks; c = c + 1u) {
+    let c0 = c * CMAX;
+    let clen = min(CMAX, P.m - c0);
+
+    for (var i = li; i < clen; i = i + BLOCK) { sQ[i] = Q[c0 + i]; }
+
+    let tlen = BLOCK + clen;
+    for (var i = li; i < tlen; i = i + BLOCK) {
+      let idx = base + c0 + i;
+      sT[i] = select(0.0, T[idx], idx < P.n);
+    }
+    workgroupBarrier();
+
+    var j = 0u;
+    loop {
+      if (j + 4u > clen) { break; }
+      a0 = a0 + sQ[j] * sT[li + j];
+      a1 = a1 + sQ[j + 1u] * sT[li + j + 1u];
+      a2 = a2 + sQ[j + 2u] * sT[li + j + 2u];
+      a3 = a3 + sQ[j + 3u] * sT[li + j + 3u];
+      j = j + 4u;
+    }
+    loop {
+      if (j >= clen) { break; }
+      a0 = a0 + sQ[j] * sT[li + j];
+      j = j + 1u;
+    }
+    workgroupBarrier();
+  }
+
+  let o = base + li;
+  if (o < P.nout) { O[o] = a0 + a1 + a2 + a3; }
+}
+`;
+
+// dot + sum + sum of squares in one pass: the tile load costs, not the extra
+// accumulators. Feeds both the distance profile and rolling statistics.
+export const MASS_WGSL = /* wgsl */ `
+struct Params { n: u32, m: u32, nout: u32, nchunks: u32 };
+@group(0) @binding(0) var<storage, read> T: array<f32>;
+@group(0) @binding(1) var<storage, read> Q: array<f32>;
+@group(0) @binding(2) var<storage, read_write> OD: array<f32>;
+@group(0) @binding(3) var<storage, read_write> OS: array<f32>;
+@group(0) @binding(4) var<storage, read_write> OQ: array<f32>;
+@group(0) @binding(5) var<uniform> P: Params;
+
+const BLOCK: u32 = 256u;
+const CMAX: u32 = 1024u;
+
+var<workgroup> sT: array<f32, BLOCK + CMAX>;
+var<workgroup> sQ: array<f32, CMAX>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_index) li: u32,
+        @builtin(workgroup_id) wid: vec3<u32>) {
+  let base = wid.x * BLOCK;
+  var d0 = 0.0; var d1 = 0.0; var d2 = 0.0; var d3 = 0.0;
+  var s0 = 0.0; var s1 = 0.0; var s2 = 0.0; var s3 = 0.0;
+  var q0 = 0.0; var q1 = 0.0; var q2 = 0.0; var q3 = 0.0;
+
+  for (var c = 0u; c < P.nchunks; c = c + 1u) {
+    let c0 = c * CMAX;
+    let clen = min(CMAX, P.m - c0);
+
+    for (var i = li; i < clen; i = i + BLOCK) { sQ[i] = Q[c0 + i]; }
+
+    let tlen = BLOCK + clen;
+    for (var i = li; i < tlen; i = i + BLOCK) {
+      let idx = base + c0 + i;
+      sT[i] = select(0.0, T[idx], idx < P.n);
+    }
+    workgroupBarrier();
+
+    var j = 0u;
+    loop {
+      if (j + 4u > clen) { break; }
+      let t0 = sT[li + j];
+      let t1 = sT[li + j + 1u];
+      let t2 = sT[li + j + 2u];
+      let t3 = sT[li + j + 3u];
+      d0 = d0 + sQ[j] * t0;
+      d1 = d1 + sQ[j + 1u] * t1;
+      d2 = d2 + sQ[j + 2u] * t2;
+      d3 = d3 + sQ[j + 3u] * t3;
+      s0 = s0 + t0; s1 = s1 + t1; s2 = s2 + t2; s3 = s3 + t3;
+      q0 = q0 + t0 * t0; q1 = q1 + t1 * t1;
+      q2 = q2 + t2 * t2; q3 = q3 + t3 * t3;
+      j = j + 4u;
+    }
+    loop {
+      if (j >= clen) { break; }
+      let t = sT[li + j];
+      d0 = d0 + sQ[j] * t;
+      s0 = s0 + t;
+      q0 = q0 + t * t;
+      j = j + 1u;
+    }
+    workgroupBarrier();
+  }
+
+  let o = base + li;
+  if (o < P.nout) {
+    OD[o] = d0 + d1 + d2 + d3;
+    OS[o] = s0 + s1 + s2 + s3;
+    OQ[o] = q0 + q1 + q2 + q3;
+  }
+}
+`;
+
+// (dot, sum, sumsq) -> distance profile, rolling mean, rolling std.
+// Constant-subsequence rules match stumpy: both constant -> 0, one -> m.
+export const FIN_WGSL = /* wgsl */ `
+struct Fin { m: f32, muq: f32, sigq: f32, qconst: u32, nout: u32, p0: u32, p1: u32, p2: u32 };
+@group(0) @binding(0) var<storage, read> OD: array<f32>;
+@group(0) @binding(1) var<storage, read> OS: array<f32>;
+@group(0) @binding(2) var<storage, read> OQ: array<f32>;
+@group(0) @binding(3) var<storage, read_write> D: array<f32>;
+@group(0) @binding(4) var<storage, read_write> MEAN: array<f32>;
+@group(0) @binding(5) var<storage, read_write> STD: array<f32>;
+@group(0) @binding(6) var<uniform> F: Fin;
+
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= F.nout) { return; }
+  let mt = OS[i] / F.m;
+  var var_t = OQ[i] / F.m - mt * mt;
+  if (var_t < 0.0) { var_t = 0.0; }
+  let sig_t = sqrt(var_t);
+  MEAN[i] = mt;
+  STD[i] = sig_t;
+
+  var d2: f32;
+  if (sig_t < 1e-7) {
+    if (F.qconst == 1u) { d2 = 0.0; } else { d2 = F.m; }
+  } else if (F.qconst == 1u) {
+    d2 = F.m;
+  } else {
+    let denom = max(F.m * F.sigq * sig_t, 1e-14);
+    var rho = (OD[i] - F.m * F.muq * mt) / denom;
+    rho = min(rho, 1.0);
+    d2 = abs(2.0 * F.m * (1.0 - rho));
+  }
+  D[i] = sqrt(d2);
+}
+`;
+
+// Workgroup argmin over a distance profile: partials are reduced on the host
+// (a few thousand entries), which keeps the kernel single-pass.
+export const ARGMIN_WGSL = /* wgsl */ `
+struct Params { nout: u32, p0: u32, p1: u32, p2: u32 };
+@group(0) @binding(0) var<storage, read> D: array<f32>;
+@group(0) @binding(1) var<storage, read_write> OV: array<f32>;
+@group(0) @binding(2) var<storage, read_write> OI: array<u32>;
+@group(0) @binding(3) var<uniform> P: Params;
+
+var<workgroup> sv: array<f32, 256>;
+var<workgroup> si: array<u32, 256>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_index) li: u32,
+        @builtin(workgroup_id) wid: vec3<u32>) {
+  let i = wid.x * 256u + li;
+  var best = 3.402823466e+38;
+  var bidx = 4294967295u;
+  if (i < P.nout) { best = D[i]; bidx = i; }
+  sv[li] = best;
+  si[li] = bidx;
+  workgroupBarrier();
+
+  var s: u32 = 128u;
+  loop {
+    if (s == 0u) { break; }
+    if (li < s) {
+      let a = sv[li];
+      let b = sv[li + s];
+      if (b < a) { sv[li] = b; si[li] = si[li + s]; }
+    }
+    workgroupBarrier();
+    s = s / 2u;
+  }
+
+  if (li == 0u) { OV[wid.x] = sv[0]; OI[wid.x] = si[0]; }
+}
+`;
