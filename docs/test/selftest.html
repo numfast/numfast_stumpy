@@ -146,6 +146,26 @@ async function main() {
     add('timing n=2^20 m=1000', false, e.message);
   }
 
+  // 6a. double-float dot product: should match float64 far beyond float32
+  try {
+    const T = ecgLike(4000, 41);
+    const Q = T.subarray(0, 200);
+    const r = await gpu.dotDF(T, Q);
+    const ref = cpuDot(T, Q);            // float64 in JS
+    let worstAbs = 0;
+    let scale = 0;
+    for (let i = 0; i < ref.length; i++) {
+      const got = r.hi[i] + r.lo[i];
+      worstAbs = Math.max(worstAbs, Math.abs(got - ref[i]));
+      scale = Math.max(scale, Math.abs(ref[i]));
+    }
+    const relErr = worstAbs / Math.max(1e-30, scale);
+    add('double-float dot vs float64', relErr < 1e-10, Number(relErr.toExponential(2)),
+        `n=4000 m=200 · abs ${worstAbs.toExponential(2)} on |v|max ${scale.toFixed(1)}`);
+  } catch (e) {
+    add('double-float dot vs float64', false, e.message);
+  }
+
   // 6b. full matrix profile vs naive reference
   try {
     const T = ecgLike(1200, 31);

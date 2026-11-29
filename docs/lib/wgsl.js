@@ -342,3 +342,104 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 `;
 
+
+// ---------------------------------------------------------------------------
+// Double-float (df32): every number is a pair of float32, hi + lo, carrying
+// about 48 bits of mantissa. Enough to match a float64 reference to ~1e-12.
+//
+// Built on error-free transformations: twoSum / quickTwoSum (Knuth) and
+// twoProd with Dekker splitting (WGSL has no guaranteed fused multiply-add).
+// ---------------------------------------------------------------------------
+export const DF_COMMON = /* wgsl */ `
+fn df_split(a: f32) -> vec2<f32> {
+  let c = 4097.0 * a;              // 2^12 + 1
+  let hi = c - (c - a);
+  return vec2<f32>(hi, a - hi);
+}
+
+fn twoSum(a: f32, b: f32) -> vec2<f32> {
+  let s = a + b;
+  let bb = s - a;
+  let e = (a - (s - bb)) + (b - bb);
+  return vec2<f32>(s, e);
+}
+
+fn quickTwoSum(a: f32, b: f32) -> vec2<f32> {
+  let s = a + b;
+  let e = b - (s - a);
+  return vec2<f32>(s, e);
+}
+
+// product of two float32 with the exact rounding error
+fn twoProd(a: f32, b: f32) -> vec2<f32> {
+  let p = a * b;
+  let sa = df_split(a);
+  let sb = df_split(b);
+  let e = ((sa.x * sb.x - p) + sa.x * sb.y + sa.y * sb.x) + sa.y * sb.y;
+  return vec2<f32>(p, e);
+}
+
+fn dfAdd(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+  let s = twoSum(a.x, b.x);
+  let e = s.y + a.y + b.y;
+  return quickTwoSum(s.x, e);
+}
+
+fn dfMul(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+  let p = twoProd(a.x, b.x);
+  let e = p.y + a.x * b.y + a.y * b.x;
+  return quickTwoSum(p.x, e);
+}
+`;
+
+// Sliding dot product accumulated in double-float. Writes hi and lo parts so
+// the host can rebuild a float64 without losing the extra bits.
+export const DOT_DF_WGSL = /* wgsl */ `
+struct Params { n: u32, m: u32, nout: u32, nchunks: u32 };
+@group(0) @binding(0) var<storage, read> T: array<f32>;
+@group(0) @binding(1) var<storage, read> Q: array<f32>;
+@group(0) @binding(2) var<storage, read_write> OHI: array<f32>;
+@group(0) @binding(3) var<storage, read_write> OLO: array<f32>;
+@group(0) @binding(4) var<uniform> P: Params;
+
+const BLOCK: u32 = 256u;
+const CMAX: u32 = 1024u;
+
+var<workgroup> sT: array<f32, BLOCK + CMAX>;
+var<workgroup> sQ: array<f32, CMAX>;
+
+${DF_COMMON}
+
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_index) li: u32,
+        @builtin(workgroup_id) wid: vec3<u32>) {
+  let base = wid.x * BLOCK;
+  var acc = vec2<f32>(0.0, 0.0);
+
+  for (var c = 0u; c < P.nchunks; c = c + 1u) {
+    let c0 = c * CMAX;
+    let clen = min(CMAX, P.m - c0);
+
+    for (var i = li; i < clen; i = i + BLOCK) { sQ[i] = Q[c0 + i]; }
+
+    let tlen = BLOCK + clen;
+    for (var i = li; i < tlen; i = i + BLOCK) {
+      let idx = base + c0 + i;
+      sT[i] = select(0.0, T[idx], idx < P.n);
+    }
+    workgroupBarrier();
+
+    for (var j = 0u; j < clen; j = j + 1u) {
+      let p = twoProd(sQ[j], sT[li + j]);
+      acc = dfAdd(acc, p);
+    }
+    workgroupBarrier();
+  }
+
+  let o = base + li;
+  if (o < P.nout) {
+    OHI[o] = acc.x;
+    OLO[o] = acc.y;
+  }
+}
+`;

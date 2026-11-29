@@ -74,17 +74,26 @@ decimal digits.
 
 Two options, and the choice is a product decision, not a technical one:
 
-1. **Double-float emulation in WGSL.** Represent every number as a pair of
-   float32 (hi/lo) and use error-free transformations for multiply-add. Gets
-   ~1e-12 relative accuracy and passes the suite as written. Cost: roughly 5-10×
-   more arithmetic per step, which narrows the speed advantage but does not
-   erase it on large inputs.
-2. **Keep float32 and be explicit.** Ship with a documented precision contract
-   and a float32-mode tolerance, and state plainly that bit-exact parity with
-   float64 is not offered.
+1. **Double-float emulation in WGSL** — implemented and measured (see below).
+2. **Keep float32 and be explicit** — ship with a documented precision contract.
 
-Option 1 is a separate, self-contained task on the kernel. Option 2 is honest
-tomorrow. Doing neither — quietly adjusting the tests — is not on the table.
+### Double-float: measured
+
+Every number is a pair of float32 (`hi + lo`), built on error-free
+transformations: `twoSum`/`quickTwoSum` (Knuth) and `twoProd` with Dekker
+splitting, since WGSL gives no fused multiply-add guarantee.
+
+| check | result |
+|---|---|
+| accuracy vs float64 reference, n=4000, m=200 | **3.1e-14 relative** (abs 4e-13 on values up to 12.8) |
+| required by the failing tests | 1.5e-07 — beaten by ~6 orders of magnitude |
+| cost, n=2²⁰, m=1000, end to end | 16.7 ms → **29.0 ms**, i.e. **1.7×** |
+| cost, arithmetic only | higher; the end-to-end number is dominated by upload/readback |
+
+So the accuracy gap is closable at a price that does not erase the advantage.
+What remains is plumbing: the same accumulate has to reach the Python extension
+(`numfast/src/Compute/Sliding`), not only the browser demo. Until that lands,
+the six failures stand as recorded above.
 
 ## Coverage gap, stated apart from the failures
 

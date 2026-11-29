@@ -58,6 +58,9 @@ NumFast computes in float32. Against STUMPY's float64 path:
 - raw dot products agree to about 1e-7 relative of their magnitude.
 
 That is enough for a distance profile and **not** enough for bit-exact equality.
+A double-float accumulation mode exists in the kernel and reaches 3e-14 relative
+against float64 at 1.7× the cost on the measured workload (see `TESTING.md`);
+it is not exposed through this patch yet.
 STUMPY's own unit tests assert `atol=1.5e-07` on dot products with magnitudes
 around 1e5, which float32 cannot represent (one ulp at 1e5 is 0.0078). See
 `TESTING.md` for the measured result and what it would take to close the gap.

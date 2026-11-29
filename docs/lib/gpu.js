@@ -2,7 +2,7 @@
 // One WGSL kernel is shared with the Python extension; only the host code
 // differs. Everything runs on the visitor's device: no upload, no server.
 
-import { BLOCK, CMAX, DOT_WGSL, MASS_WGSL, FIN_WGSL, ARGMIN_WGSL, STUMP_WGSL, STUMP_REDUCE_WGSL } from './wgsl.js';
+import { BLOCK, CMAX, DOT_WGSL, DOT_DF_WGSL, MASS_WGSL, FIN_WGSL, ARGMIN_WGSL, STUMP_WGSL, STUMP_REDUCE_WGSL } from './wgsl.js';
 
 const STORAGE = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
 const UNIFORM = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
@@ -203,6 +203,56 @@ export class Gpu {
     let off = 0;
     for (const p of parts) { out.set(p, off); off += p.length; }
     return { out, stages, chunks: parts.length };
+  }
+
+  // ---- double-float sliding dot product ------------------------------------
+  // Same tiling, but every accumulate is exact to ~48 bits, so the result
+  // matches a float64 reference instead of a float32 one.
+  async dotDF(T, Q) {
+    const n = T.length;
+    const m = Q.length;
+    const nout = n - m + 1;
+    if (nout < 1) throw new Error('window longer than series');
+    const dev = this.device;
+    const { pipeline, bgl } = this.pipe('dotDF', DOT_DF_WGSL);
+
+    const bT = buf(dev, n * 4);
+    const bQ = buf(dev, m * 4);
+    const bHi = buf(dev, nout * 4);
+    const bLo = buf(dev, nout * 4);
+    const bP = buf(dev, 16, UNIFORM);
+
+    const t0 = performance.now();
+    dev.queue.writeBuffer(bT, 0, T);
+    dev.queue.writeBuffer(bQ, 0, Q);
+    dev.queue.writeBuffer(bP, 0, new Uint32Array([n, m, nout, nchunksOf(m)]));
+    await dev.queue.onSubmittedWorkDone();
+    const t1 = performance.now();
+
+    const enc = dev.createCommandEncoder();
+    const cp = enc.beginComputePass();
+    cp.setPipeline(pipeline);
+    cp.setBindGroup(0, dev.createBindGroup({
+      layout: bgl,
+      entries: [
+        { binding: 0, resource: { buffer: bT } },
+        { binding: 1, resource: { buffer: bQ } },
+        { binding: 2, resource: { buffer: bHi } },
+        { binding: 3, resource: { buffer: bLo } },
+        { binding: 4, resource: { buffer: bP } },
+      ],
+    }));
+    cp.dispatchWorkgroups(Math.ceil(nout / BLOCK));
+    cp.end();
+    dev.queue.submit([enc.finish()]);
+    await dev.queue.onSubmittedWorkDone();
+    const t2 = performance.now();
+
+    const hi = await readF32(dev, bHi, nout);
+    const lo = await readF32(dev, bLo, nout);
+    const t3 = performance.now();
+    [bT, bQ, bHi, bLo, bP].forEach((b) => b.destroy());
+    return { hi, lo, stages: { upload: t1 - t0, dispatch: t2 - t1, readback: t3 - t2 } };
   }
 
   // ---- distance profile + rolling stats ------------------------------------
