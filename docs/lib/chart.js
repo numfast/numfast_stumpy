@@ -5,6 +5,8 @@
 
 const PAD = { left: 64, right: 12, top: 10, bottom: 26 };
 const OVERVIEW_H = 22;
+const RAIL_H = 12;      // clickable marker rail under the overview
+const RAIL_GAP = 5;
 const MIN_SPAN = 4;
 
 function niceStep(span, target) {
@@ -104,7 +106,7 @@ export class Chart {
     }
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const plotW = Math.max(1, cssW - PAD.left - PAD.right);
-    const plotH = Math.max(40, cssH - PAD.top - PAD.bottom - OVERVIEW_H - 22);
+    const plotH = Math.max(40, cssH - PAD.top - PAD.bottom - OVERVIEW_H - RAIL_H - 34);
     return { cssW, cssH, plotW, plotH };
   }
 
@@ -168,7 +170,16 @@ export class Chart {
       const rect = c.getBoundingClientRect();
       const y = e.clientY - rect.top;
       const { cssH, plotH } = this._layout();
-      const inOverview = y > PAD.top + plotH + 6;
+      const railY = PAD.top + plotH + 22 + OVERVIEW_H + RAIL_GAP;
+      if (y >= railY - 2 && y <= railY + RAIL_H + 2) {
+        const hit = this._hitMarker(e.clientX - rect.left);
+        if (hit) {
+          this.focus(hit.start, hit.end);
+          this.drag = null;
+          return;
+        }
+      }
+      const inOverview = y > PAD.top + plotH + 6 && y < railY - 3;
       if (inOverview) {
         this._scrubTo(e.clientX - rect.left);
         this.drag = { mode: 'overview' };
@@ -224,6 +235,9 @@ export class Chart {
       }
 
       this.hover = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      const railTop = PAD.top + plotH + 22 + OVERVIEW_H + RAIL_GAP;
+      this.canvas.style.cursor = (this.hover.y >= railTop - 2 && this.hover.y <= railTop + RAIL_H + 2)
+        ? 'pointer' : 'default';
       this.draw();
     });
 
@@ -242,6 +256,30 @@ export class Chart {
     });
 
     c.addEventListener('dblclick', () => this.reset());
+  }
+
+  // CSS-space point of the i-th rail marker, for tests and tooltips.
+  markerPoint(i) {
+    const { plotH } = this._layout();
+    const h = (this._markerHits || [])[i];
+    if (!h) return null;
+    return {
+      x: (h.x0 + h.x1) / 2,
+      y: PAD.top + plotH + 22 + OVERVIEW_H + RAIL_GAP + RAIL_H / 2,
+      start: h.start,
+      end: h.end,
+    };
+  }
+
+  _hitMarker(cssX) {
+    let best = null;
+    let bestD = 10;
+    for (const h of this._markerHits || []) {
+      const cx = (h.x0 + h.x1) / 2;
+      const d = Math.abs(cssX - cx);
+      if (d < bestD) { bestD = d; best = h; }
+    }
+    return best;
   }
 
   _clamp() {
@@ -447,17 +485,36 @@ export class Chart {
 
     const wx0 = PAD.left + (this.x0 / (d.length - 1)) * plotW;
     const wx1 = PAD.left + (this.x1 / (d.length - 1)) * plotW;
-    ctx.fillStyle = 'rgba(78,161,255,0.16)';
-    ctx.fillRect(wx0, oy, Math.max(2, wx1 - wx0), oh);
-    ctx.strokeStyle = '#4ea1ff';
-    ctx.strokeRect(wx0 + 0.5, oy + 0.5, Math.max(2, wx1 - wx0) - 1, oh - 1);
+    const wwid = Math.max(3, wx1 - wx0);
+    // dim everything outside the window, so the window itself reads as "current"
+    ctx.fillStyle = 'rgba(5,8,12,0.55)';
+    ctx.fillRect(PAD.left, oy, Math.max(0, wx0 - PAD.left), oh);
+    ctx.fillRect(wx0 + wwid, oy, Math.max(0, PAD.left + plotW - wx0 - wwid), oh);
+    ctx.fillStyle = 'rgba(124,192,255,0.30)';
+    ctx.fillRect(wx0, oy, wwid, oh);
+    ctx.strokeStyle = '#9ed0ff';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(wx0 + 1, oy + 1, Math.max(1, wwid - 2), oh - 2);
+    ctx.lineWidth = 1;
+    // edge handles
+    ctx.fillStyle = '#cfe4ff';
+    ctx.fillRect(wx0, oy, 2, oh);
+    ctx.fillRect(wx0 + wwid - 2, oy, 2, oh);
 
-    // marker dots on the overview: where the template, repeats and anomaly are
+    // clickable rail: one tick per marker, separate from the viewport window
+    const railY = oy + oh + RAIL_GAP;
+    ctx.fillStyle = '#0a0d13';
+    ctx.fillRect(PAD.left, railY, plotW, RAIL_H);
+    this._markerHits = [];
     for (const mk of this.markers) {
       if (!mk.dot) continue;
       const cx = PAD.left + (((mk.start + mk.end) / 2) / (d.length - 1)) * plotW;
+      const w = Math.max(5, Math.min(14, ((mk.end - mk.start) / (d.length - 1)) * plotW));
       ctx.fillStyle = mk.dot;
-      ctx.fillRect(Math.round(cx) - 1, oy, 3, oh);
+      ctx.globalAlpha = 0.9;
+      ctx.fillRect(Math.round(cx) - w / 2, railY, w, RAIL_H);
+      ctx.globalAlpha = 1;
+      this._markerHits.push({ x0: cx - w / 2, x1: cx + w / 2, start: mk.start, end: mk.end });
     }
 
     if (this.hint) {
@@ -465,7 +522,7 @@ export class Chart {
       ctx.font = '10px system-ui';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';
-      ctx.fillText(this.hint, PAD.left, oy + oh + 12);
+      ctx.fillText(this.hint, PAD.left, railY + RAIL_H + 11);
     }
   }
 }

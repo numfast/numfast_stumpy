@@ -132,6 +132,22 @@ const script = `(async () => {
     m: window.__nf.single.m,
   };
 
+  // clicking a coloured tick on the rail must jump to that marker
+  const plot = document.getElementById('plot');
+  const prect = plot.getBoundingClientRect();
+  window.__chart.x0 = 0;
+  window.__chart.x1 = 1000;
+  window.__chart.draw();
+  const mp = window.__chart.markerPoint(1);
+  plot.dispatchEvent(new PointerEvent('pointerdown', {
+    pointerId: 11, clientX: prect.left + mp.x, clientY: prect.top + mp.y, bubbles: true,
+  }));
+  plot.dispatchEvent(new PointerEvent('pointerup', {
+    pointerId: 11, clientX: prect.left + mp.x, clientY: prect.top + mp.y, bubbles: true,
+  }));
+  await new Promise((r) => setTimeout(r, 120));
+  const rail = { start: mp.start, x0: window.__chart.x0, x1: window.__chart.x1 };
+
   document.querySelector('[data-task="nn"]').click();
   await wait(() => window.__nf.single && window.__nf.single.task === 'nn');
   const nn = { index: window.__nf.single.nnIndex, dist: window.__nf.single.nnDist };
@@ -182,7 +198,7 @@ const script = `(async () => {
     sensors: { afterFirst, afterSecond },
     single, nn, stump, batch, chips,
     chart: { spanBefore, spanAfter, x0Before, x0After, spanReset },
-    jump: jumpView,
+    jump: jumpView, rail,
     galleryRows: document.querySelectorAll('#gallery tbody tr').length,
   };
 })()`;
@@ -232,6 +248,7 @@ try {
     && out.chart.spanReset > out.chart.spanAfter
     && out.single.resultRows > 0
     && out.stump.rows > 0 && out.stump.out > 20000
+    && Math.abs((out.rail.x0 + out.rail.x1) / 2 - (out.rail.start + 125)) < 200
     && out.batch.resultRows > 0
     && Math.abs((out.jump.x0 + out.jump.x1) / 2 - (out.jump.target + out.jump.m / 2)) < out.jump.m
     && out.jump.span > out.jump.m * 0.8;
