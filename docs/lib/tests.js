@@ -136,8 +136,8 @@ export async function runChecks(gpu) {
       return r;
     });
     const same = w.v.length === n && w.v[0] === 4 && w.v[n - 1] === 4;
-    add('WASM mapF64 (CPU) vs JS loop', same,
-      `same result · WASM ${(w.ms / js.ms).toFixed(1)}× the JS time`, w.ms, js.ms);
+    add('CPU (WASM) · mapF64', same,
+      `WASM takes ${(w.ms / js.ms).toFixed(1)}× the JS time · same result`, w.ms, js.ms);
   } catch (e) {
     add('WASM mapF64 vs JS loop', false, e.message.slice(0, 80), null, null);
   }

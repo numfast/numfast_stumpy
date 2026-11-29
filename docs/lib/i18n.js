@@ -126,8 +126,9 @@ const DICT = {
     'checks.name': 'Проверка',
     'checks.detail': 'Результат',
     'checks.gpu': 'GPU f32, мс',
-    'checks.cpu': 'CPU, мс',
+    'checks.cpu': 'CPU (JS), мс',
     'checks.time': 'Время',
+    'checks.note': 'CPU-колонка — это эталонный путь на процессоре, он нужен только для сравнения. Строка WASM — переносимый CPU-тир: на этой операции он не быстрее JS, и это ожидаемо.',
     'checks.precision': 'Точность: float32 против double-float',
     'checks.precisionLead': 'Это ровно тот случай, на котором падают шесть тестов STUMPY: значения около 10⁵, допуск 1.5e-07. float32 его не выполняет по определению — один ulp на 10⁵ равен 0.0078.',
 
@@ -298,8 +299,9 @@ const DICT = {
     'checks.name': 'Check',
     'checks.detail': 'Result',
     'checks.gpu': 'GPU f32, ms',
-    'checks.cpu': 'CPU, ms',
+    'checks.cpu': 'CPU (JS), ms',
     'checks.time': 'Time',
+    'checks.note': 'The CPU column is the reference path on the processor, shown for comparison only. The WASM row is the portable CPU tier: on this operation it is not faster than JS, and that is expected.',
     'checks.precision': 'Precision: float32 vs double-float',
     'checks.precisionLead': "This is exactly the case where six of STUMPY's tests fail: values around 1e5, tolerance 1.5e-07. float32 cannot meet it by definition — one ulp at 1e5 is 0.0078.",
 

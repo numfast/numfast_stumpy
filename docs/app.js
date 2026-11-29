@@ -656,7 +656,7 @@ function renderChecks(rows, elapsedMs) {
     rows.map((r) => `<tr><td>${r.name}</td><td>${msCell(r.gpuMs)}</td><td>${msCell(r.cpuMs)}</td>` +
       `<td>${r.detail}</td><td class="${r.pass ? 'hit' : ''}">${r.pass ? 'PASS' : 'FAIL'}</td></tr>`).join('') +
     '</tbody></table>';
-  box.innerHTML = head + table;
+  box.innerHTML = head + table + `<p class="note">${t('checks.note')}</p>`;
   if (state.precision) box.innerHTML += renderPrecision(state.precision);
 }
 
