@@ -49,6 +49,7 @@ Work in progress. What is real today:
 | tiled sliding dot product + distance profile (WGSL) | done and benchmarked |
 | rolling mean / std in the same pass | done |
 | browser demo: single functions, batch, charts, file upload | done |
+| extension `Sliding` in this repository, mounted at import | done |
 | `numfast_stumpy` adapter (one file, no package) | done |
 | `stump` on GPU with indices (19-33× measured) | done |
 | STUMPY's own `test_core.py` + `test_stump.py` | passing |

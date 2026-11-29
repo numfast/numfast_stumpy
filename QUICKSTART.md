@@ -27,20 +27,23 @@ What to click:
 ## 2. "Use it on my own data, in Python"
 
 ```bash
-pip install "numfast @ git+https://github.com/numfast/numfast"
+pip install numfast
 git clone https://github.com/numfast/numfast_stumpy
+export PYTHONPATH="$PWD/numfast_stumpy/patch"
 ```
 
 ```python
-import sys
-sys.path.insert(0, "numfast_stumpy/patch")   # or copy the single file
-
 import numfast_stumpy
-numfast_stumpy.patch()        # prints adapter, backend, driver
+numfast_stumpy.patch()        # mounts the extension, prints adapter/driver
 
 import stumpy
 mp = stumpy.stump(T, m=50)    # unchanged API, computed on your GPU
 ```
+
+The extension is **not** part of the `numfast` package. It lives in this
+repository (`extensions/Sliding`) and is mounted onto the live kernel at import
+time — the same way any NumFast extension is added. That is why only `numfast`
+comes from PyPI and everything else comes from here.
 
 Requirements: Python 3.11+, and a GPU whose driver speaks Vulkan, DX12 or Metal.
 No CUDA toolkit, no admin rights, no extra system packages.

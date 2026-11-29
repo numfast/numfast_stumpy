@@ -34,12 +34,30 @@ Two different things are true at once and both are stated on purpose:
 
 from __future__ import annotations
 
+import os
 import sys
 
 import numpy as np
 
-_state = {"patched": False, "kernel": None}
+_state = {"patched": False, "kernel": None, "mounted": False}
 _orig = {}
+
+# The extension lives in this repository, not in the numfast package: NumFast is
+# the core, extensions are mounted onto it from their own repositories.
+EXTENSION_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "extensions", "Sliding")
+
+
+def _mount(kernel):
+    """Mount this repository's Sliding extension onto a live NumFast kernel."""
+    try:
+        from numfast._builder._loader import load_extension  # packaged build
+    except Exception:  # source checkout with the builder on the path
+        from builder import MAIN
+
+        load_extension = MAIN["load_extension"]
+    load_extension(kernel, EXTENSION_DIR)
+    _state["mounted"] = True
+    return kernel
 
 
 def _kernel():
@@ -47,6 +65,8 @@ def _kernel():
         import numfast as nf
 
         k = nf.get_kernel()
+        if not hasattr(k, "sliding_profile"):
+            k = _mount(k)
         if not getattr(k, "sliding_available", lambda: False)():
             raise RuntimeError(
                 "NumFast has no GPU adapter here; refusing to patch and leave a broken path"
