@@ -15,6 +15,26 @@ Apple GPUs are all in scope.
 **Live demo (no install, works on a phone):**
 https://numfast.github.io/numfast_stumpy/
 
+## Three implementations, one machine
+
+Matrix profile, m=50, same data, same process (`bench/bench_profile.py`):
+
+| n | stumpy (numba) | NumFast GPU | NumFast CPU | GPU vs stumpy | CPU vs stumpy |
+|---|---|---|---|---|---|
+| 1 024 | 94 ms | 12 ms | 54 ms | 8.0× | 1.7× |
+| 4 096 | 416 ms | 24 ms | 383 ms | 17.1× | 1.1× |
+| 16 384 | 1 374 ms | 77 ms | 6 430 ms | **17.9×** | **0.2×** |
+
+Two things worth saying out loud:
+
+- The GPU wins from ~1k points upward and loses below it (at n=256 it is 4 ms
+  against 2 ms on the CPU): the transfer only amortises when the O(n²) work
+  dominates it.
+- **NumFast's own CPU path is slower than STUMPY** (0.2× at 16k). A BLAS matmul
+  materialises the distance matrix and re-masks it; STUMPY's numba loop never
+  does. A CPU driver is not automatically competitive just because it is
+  vectorised.
+
 ## Status
 
 Work in progress. What is real today:

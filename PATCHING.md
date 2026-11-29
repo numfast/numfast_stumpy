@@ -39,6 +39,14 @@ Everything else keeps STUMPY's own code. Chains (`allc`, `atsc`), segmentation
 (`fluss`, `floss`), motifs and snippets all work on an already computed array and
 are untouched.
 
+## Driver switch
+
+`sliding_profile(T, m, driver="auto")` accepts `"gpu"`, `"cpu"` or `"auto"`.
+The NumFast driver layer is frozen, so the switch lives inside the extension:
+same interface, same four columns, two implementations behind it. `"auto"` takes
+the GPU when an adapter exists and the series is long enough to amortise the
+transfer, the CPU otherwise.
+
 ## What is NOT replaced yet
 
 - `aamp` (non-normalized), AB-joins, `k > 1`: the GPU path covers the self-join,
