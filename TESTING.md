@@ -84,6 +84,19 @@ So `sliding_dot_df` **probes the backend once** and reports what happened:
 `cpu-fallback`, which is why `test_core.py` passes with correct numbers but the
 dot product itself is not accelerated here.
 
+### A regression we caught before shipping
+
+The first version of the double-float fallback computed the dot product with a
+Python loop over windows (`for i in range(nout): np.dot(...)`). Measured against
+STUMPY on n=200 000, m=200 it was **290× slower** than the original — patching
+would have made `mass` dramatically worse for anyone who never touched `stump`.
+
+The fallback now uses an FFT convolution in float64, the same call STUMPY makes:
+**11.1 ms → 12.1 ms (1.09×)**, with max difference 0.0.
+
+Lesson that is now in the code comment: a fallback is only acceptable if it is
+not slower than what it replaces.
+
 ### One patch target was removed
 
 `core._sliding_dot_product` is a numba dispatcher referenced by name inside
