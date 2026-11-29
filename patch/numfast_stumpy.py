@@ -134,6 +134,20 @@ def patch(verbose: bool = True) -> dict:
 
     _kernel()  # fail before touching anything if there is no GPU
 
+    # Refuse loudly when STUMPY's internals move: a silent no-op would look like
+    # a working patch while doing nothing at all.
+    missing = []
+    if not hasattr(core, "sliding_dot_product"):
+        missing.append("core.sliding_dot_product")
+    if not hasattr(stumpy, "stump"):
+        missing.append("stumpy.stump")
+    if missing:
+        raise RuntimeError(
+            "numfast_stumpy: this STUMPY version no longer exposes "
+            + ", ".join(missing)
+            + " — refusing to patch (nothing was changed)"
+        )
+
     _orig.setdefault("core.sliding_dot_product", core.sliding_dot_product)
     core.sliding_dot_product = sliding_dot_product
 
