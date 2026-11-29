@@ -312,54 +312,68 @@ export class Gpu {
 
   // ---- full matrix profile (STUMP) -----------------------------------------
   // Every window against every other window, trivial matches excluded.
-  // One pass covers neighbours to the right (j > i); a second pass over the
-  // reversed series covers neighbours to the left, and the two are merged.
-  async profile(T, m) {
+  // Forward pass gives the nearest neighbour to the RIGHT, the pass over the
+  // reversed series gives the one to the LEFT; the two are merged into
+  // [profile, index, left_index, right_index] — the shape stumpy returns.
+  async profile(T, m, opts = {}) {
+    const ignoreTrivial = opts.ignoreTrivial !== false;
     const n = T.length;
     const nout = n - m + 1;
     if (nout < 2) throw new Error('window too long for a matrix profile');
 
     const ones = new Float32Array(m).fill(1);
     const st = await this.mass(T, ones, { d: false, mean: true, std: true });
-    const mean = st.mean;
-    const std = st.std;
 
     const t0 = performance.now();
-    const fwd = await this._profileOnce(T, m, mean, std);
+    const fwd = await this._profileOnce(T, m, st.mean, st.std, ignoreTrivial);
+
     const revT = new Float32Array(n);
     for (let i = 0; i < n; i++) revT[i] = T[n - 1 - i];
     const revMean = new Float32Array(nout);
     const revStd = new Float32Array(nout);
     for (let i = 0; i < nout; i++) {
-      revMean[i] = mean[nout - 1 - i];
-      revStd[i] = std[nout - 1 - i];
+      revMean[i] = st.mean[nout - 1 - i];
+      revStd[i] = st.std[nout - 1 - i];
     }
-    const rev = await this._profileOnce(revT, m, revMean, revStd);
+    const rev = await this._profileOnce(revT, m, revMean, revStd, ignoreTrivial);
     const total = performance.now() - t0;
 
-    const out = new Float32Array(nout);
+    const P = new Float32Array(nout);
+    const I = new Int32Array(nout).fill(-1);
+    const IL = new Int32Array(nout).fill(-1);
+    const IR = new Int32Array(nout).fill(-1);
+
     for (let i = 0; i < nout; i++) {
-      const a = fwd[i];
-      const b = rev[nout - 1 - i];
-      const av = Number.isFinite(a) ? a : Infinity;
-      const bv = Number.isFinite(b) ? b : Infinity;
-      const best = Math.min(av, bv);
-      out[i] = Number.isFinite(best) ? best : NaN;
+      const right = fwd.d2[i];
+      const left = rev.d2[nout - 1 - i];
+      const rightJ = fwd.idx[i] === 0xffffffff ? -1 : fwd.idx[i];
+      const leftJ = rev.idx[nout - 1 - i] === 0xffffffff ? -1 : nout - 1 - rev.idx[nout - 1 - i];
+
+      IR[i] = rightJ;
+      IL[i] = leftJ;
+
+      let best = Infinity;
+      let bidx = -1;
+      if (Number.isFinite(right) && right < best) { best = right; bidx = rightJ; }
+      if (Number.isFinite(left) && left < best) { best = left; bidx = leftJ; }
+      P[i] = Number.isFinite(best) ? Math.sqrt(best) : NaN;
+      I[i] = bidx;
     }
+
     return {
-      profile: out,
+      profile: P, index: I, leftIndex: IL, rightIndex: IR,
       stages: { upload: st.stages.upload, dispatch: total, readback: st.stages.readback },
-      excl: Math.max(1, Math.floor(m / 4)),
+      excl: ignoreTrivial ? Math.max(1, Math.floor(m / 4)) : 0,
     };
   }
 
-  async _profileOnce(T, m, mean, std) {
+  async _profileOnce(T, m, mean, std, ignoreTrivial = true) {
     const n = T.length;
     const nout = n - m + 1;
     const dev = this.device;
 
-    // stumpy: trivial when |i - j| <= floor(m/4), so valid diagonals start after it
-    const excl = Math.max(1, Math.floor(m / 4));
+    // stumpy: trivial when |i - j| <= floor(m/4); ignore_trivial=False keeps all
+    const excl = ignoreTrivial ? Math.max(1, Math.floor(m / 4)) : 0;
     const dStart = excl + 1;
     const dCount = Math.max(1, nout - dStart);
     const nWG = Math.ceil(dCount / 256);
@@ -376,7 +390,9 @@ export class Gpu {
     const bMean = buf(dev, nout * 4);
     const bStd = buf(dev, nout * 4);
     const bPart = buf(dev, partBytes);
+    const bPartI = buf(dev, partBytes);
     const bProf = buf(dev, nout * 4);
+    const bIdx = buf(dev, nout * 4);
     const bP = buf(dev, 32, UNIFORM);
     const bR = buf(dev, 16, UNIFORM);
 
@@ -396,7 +412,8 @@ export class Gpu {
         { binding: 1, resource: { buffer: bMean } },
         { binding: 2, resource: { buffer: bStd } },
         { binding: 3, resource: { buffer: bPart } },
-        { binding: 4, resource: { buffer: bP } },
+        { binding: 4, resource: { buffer: bPartI } },
+        { binding: 5, resource: { buffer: bP } },
       ],
     }));
     cp.dispatchWorkgroups(nWG);
@@ -405,8 +422,10 @@ export class Gpu {
       layout: red.bgl,
       entries: [
         { binding: 0, resource: { buffer: bPart } },
-        { binding: 1, resource: { buffer: bProf } },
-        { binding: 2, resource: { buffer: bR } },
+        { binding: 1, resource: { buffer: bPartI } },
+        { binding: 2, resource: { buffer: bProf } },
+        { binding: 3, resource: { buffer: bIdx } },
+        { binding: 4, resource: { buffer: bR } },
       ],
     }));
     cp.dispatchWorkgroups(Math.ceil(nout / 256));
@@ -414,10 +433,11 @@ export class Gpu {
     dev.queue.submit([enc.finish()]);
 
     const raw = await readF32(dev, bProf, nout);
-    const out = new Float32Array(nout);
-    for (let i = 0; i < nout; i++) out[i] = raw[i] < 1e30 ? raw[i] : NaN;
-    [bT, bMean, bStd, bPart, bProf, bP, bR].forEach((b) => b.destroy());
-    return out;
+    const rawIdx = await readU32(dev, bIdx, nout);
+    const d2 = new Float32Array(nout);
+    for (let i = 0; i < nout; i++) d2[i] = raw[i] < 1e30 ? raw[i] * raw[i] : NaN;
+    [bT, bMean, bStd, bPart, bPartI, bProf, bIdx, bP, bR].forEach((b) => b.destroy());
+    return { d2, idx: rawIdx };
   }
 
   // ---- nearest neighbour: argmin over the distance profile -----------------

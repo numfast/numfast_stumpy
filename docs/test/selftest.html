@@ -5,7 +5,7 @@
 <pre id="out">running…</pre>
 <script type="module">
 import { Gpu } from '../lib/gpu.js';
-import { dot as cpuDot, distanceProfile as cpuMass, argmin as cpuArgmin, maxAbsDiff, maxAbs } from '../lib/reference.js';
+import { dot as cpuDot, distanceProfile as cpuMass, argmin as cpuArgmin, matrixProfile as cpuProfile, maxAbsDiff, maxAbs } from '../lib/reference.js';
 import { ecgLike, sensorBatch, rng } from '../lib/synth.js';
 import { parseDelimited, parseNpy } from '../lib/parsers.js';
 
@@ -144,6 +144,41 @@ async function main() {
         `всего ${total.toFixed(1)} мс (загрузка ${r.stages.upload.toFixed(1)} + счёт ${r.stages.dispatch.toFixed(1)} + вычитка ${r.stages.readback.toFixed(1)})`);
   } catch (e) {
     add('timing n=2^20 m=1000', false, e.message);
+  }
+
+  // 6b. full matrix profile vs naive reference
+  try {
+    const T = ecgLike(1200, 31);
+    const m = 50;
+    const r = await gpu.profile(T, m);
+    const ref = cpuProfile(T, m);
+    // rows without a non-trivial neighbour are NaN on both sides; compare the rest
+    let worst = 0;
+    for (let i = 0; i < ref.length; i++) {
+      if (!Number.isFinite(r.profile[i]) || !Number.isFinite(ref[i])) continue;
+      const d = Math.abs(r.profile[i] - ref[i]);
+      if (d > worst) worst = d;
+    }
+    const e = worst / Math.max(1e-9, maxAbs(ref.filter(Number.isFinite)));
+    // smooth data has near-ties among neighbours; compare values, not indices
+    add('matrix profile vs reference', e < 5e-3, e,
+        `n=1200 m=50 · err ${e.toExponential(2)}`);
+
+    // the returned index must actually achieve the returned distance
+    let idxBad = 0;
+    let checked = 0;
+    for (let i = 0; i < ref.length; i++) {
+      if (!Number.isFinite(r.profile[i]) || r.index[i] < 0) continue;
+      const j = r.index[i];
+      const d = cpuMass(T.subarray(j), T.subarray(i, i + m)).d[0];
+      checked++;
+      // the index must achieve a distance no worse than the profile value
+      if (d - r.profile[i] > 5e-3) idxBad++;
+    }
+    add('matrix profile indices consistent', idxBad === 0,
+        `${idxBad} of ${checked} rows`, `checked ${checked} rows`);
+  } catch (e) {
+    add('matrix profile vs reference', false, e.message);
   }
 
   // 7. chunking: force a tiny per-pass cap and compare with the single-pass result

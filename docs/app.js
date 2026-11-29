@@ -169,10 +169,15 @@ function analyse(task, values, m, extra = {}) {
   if (task === 'stump') {
     const finite = Array.from(values).filter(Number.isFinite);
     const st = profileStats(values);
+    const idx = extra.index || null;
+    const motifs = lowest(values, 3, Math.max(1, Math.floor(m / 2)))
+      .map((p) => ({ ...p, neighbor: idx ? idx[p.i] : -1 }));
+    const anomaly = { pos: st.maxIdx, dist: st.max, neighbor: idx ? idx[st.maxIdx] : -1 };
     return {
       kind: 'matrix',
       stats: st,
-      motifs: lowest(values, 3, Math.max(1, Math.floor(m / 2))),
+      motifs,
+      anomaly,
       share: repeatShare(values, DIST_THRESHOLD),
       finite: finite.length,
     };
@@ -236,13 +241,19 @@ function renderResults() {
     const top = a.motifs[0];
     parts.push(`<h4>${t('res.title')} — ${t('res.head.matrix')}</h4>`);
     parts.push(`<div class="verdict">` +
-      (top ? `${t('res.motif', { pos: jump(top.i), dist: top.v.toFixed(3) })}<br>` : '') +
+      (top ? `${t('res.motif', {
+        pos: jump(top.i),
+        dist: top.v.toFixed(3),
+        neighbor: top.neighbor >= 0 ? jump(top.neighbor) : '—',
+      })}<br>` : '') +
       `${t('res.unique', { pos: jump(a.stats.maxIdx), dist: a.stats.max.toFixed(3) })}<br>` +
       `${t('res.share', { t: DIST_THRESHOLD.toFixed(1), pct: pct(a.share) })}</div>`);
     if (a.motifs.length) {
       parts.push(`<h4>${t('res.motifs')}</h4><table class="tbl"><thead><tr>` +
-        `<th>${t('res.th.pos')}</th><th>${t('res.th.dist')}</th></tr></thead><tbody>` +
-        a.motifs.map((p) => `<tr><td class="hit">${jump(p.i)}</td><td>${p.v.toFixed(4)}</td></tr>`).join('') +
+        `<th>${t('res.th.pos')}</th><th>${t('res.th.neighbor')}</th><th>${t('res.th.dist')}</th></tr></thead><tbody>` +
+        a.motifs.map((p) => `<tr><td class="hit">${jump(p.i)}</td>` +
+          `<td>${p.neighbor >= 0 ? jump(p.neighbor) : '—'}</td>` +
+          `<td>${p.v.toFixed(4)}</td></tr>`).join('') +
         `</tbody></table>`);
     }
   } else {
@@ -354,6 +365,7 @@ async function runSingle(task) {
     } else if (task === 'stump') {
       const r = await state.gpu.profile(data, m);
       gpuOut = r.profile; stages = r.stages; chunks = 1;
+      nnIndex = r.index;
     } else {
       const r = await state.gpu.nearest(data, Q);
       gpuOut = r.profile; stages = r.stages; chunks = r.chunks;
@@ -388,12 +400,13 @@ async function runSingle(task) {
     }
 
     state.single = {
-      task, n: data.length, m, out: gpuOut.length, gpuMs, cpuMs, speed, err,
+      task, index: task === 'stump' ? nnIndex : null,
+      n: data.length, m, out: gpuOut.length, gpuMs, cpuMs, speed, err,
       stages, chunks, nnIndex, nnDist, plot: gpuOut,
       capped: refArr && refArr.length < gpuOut.length
         ? { n: refArr.length, total: gpuOut.length }
         : null,
-      analysis: analyse(task, gpuOut, m, { nnIndex, nnDist }),
+      analysis: analyse(task, gpuOut, m, { nnIndex, nnDist, index: task === 'stump' ? nnIndex : null }),
     };
     renderSingle();
 
