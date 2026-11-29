@@ -15,6 +15,11 @@ Apple GPUs are all in scope.
 **Live demo (no install, works on a phone):**
 https://numfast.github.io/numfast_stumpy/
 
+**Start here:** [QUICKSTART.md](QUICKSTART.md) — two things to try, in order.
+What the page shows and why: [DEMO.md](DEMO.md).
+How the patch works and what it touches: [PATCHING.md](PATCHING.md).
+What STUMPY's own tests say: [TESTING.md](TESTING.md).
+
 ## Three implementations, one machine
 
 Matrix profile, m=50, same data, same process (`bench/bench_profile.py`):
