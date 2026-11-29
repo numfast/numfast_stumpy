@@ -13,7 +13,18 @@ import stumpy
 mp = stumpy.mass(Q, T)      # unchanged API, computed by NumFast on the GPU
 ```
 
-`patch()` swaps two names and returns a small report:
+`patch()` prints one line and returns the same facts as a dict:
+
+```
+numfast_stumpy: patched core.sliding_dot_product, stumpy.stump |
+GPU NVIDIA GeForce RTX 2060 (Vulkan, driver 621.40) | double-float: cpu-fallback
+```
+
+`numfast_stumpy.info()` returns that adapter/backend/driver description without
+patching anything — useful when someone reports "it did not get faster" and you
+need to know which adapter was actually picked.
+
+Full report shape:
 
 ```
 {'patched': True,

@@ -80,18 +80,37 @@ def stump(T_A, m, T_B=None, ignore_trivial=True, normalize=True, p=2.0, k=1, **k
     return np.column_stack([P, I, IL, IR])
 
 
-def patch() -> dict:
+def info() -> dict:
+    """Adapter, backend and double-float status, without patching anything."""
+    return _kernel().gpu_info()
+
+
+def _describe(rep: dict) -> str:
+    gpu = rep.get("gpu") or {}
+    if not gpu.get("available"):
+        return "numfast_stumpy: no GPU adapter — stumpy left untouched"
+    return (
+        f"numfast_stumpy: patched {', '.join(rep['targets'])} | "
+        f"GPU {gpu.get('adapter')} ({gpu.get('backend')}, driver {gpu.get('driver')}) | "
+        f"double-float: {gpu.get('df_backend')}"
+    )
+
+
+def patch(verbose: bool = True) -> dict:
     """Patch STUMPY in place. Returns a small report dict."""
     import stumpy
     from stumpy import core
 
     if _state["patched"]:
-        return {
+        rep = {
             "patched": True,
             "targets": sorted(_orig),
             "precision": "float32 (profile) + double-float (dot)",
-            "df_backend": _kernel().df_status(),
+            "gpu": _kernel().gpu_info(),
         }
+        if verbose:
+            print(_describe(rep))
+        return rep
 
     _kernel()  # fail before touching anything if there is no GPU
 
@@ -103,12 +122,15 @@ def patch() -> dict:
         stumpy.stump = stump
 
     _state["patched"] = True
-    return {
+    rep = {
         "patched": True,
         "targets": sorted(_orig),
         "precision": "float32 (profile) + double-float (dot)",
-        "df_backend": _kernel().df_status(),
+        "gpu": _kernel().gpu_info(),
     }
+    if verbose:
+        print(_describe(rep))
+    return rep
 
 
 def unpatch() -> dict:
