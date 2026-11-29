@@ -4,6 +4,7 @@ import { ecgLike, randomWalk, sensorBatch } from './lib/synth.js';
 import { parseFile } from './lib/parsers.js';
 import { initI18n, setLang, getLang, t, apply } from './lib/i18n.js';
 import { Chart } from './lib/chart.js';
+import { runChecks } from './lib/tests.js';
 import { topMatches, profileStats, repeatShare, lowest } from './lib/analysis.js';
 
 const $ = (id) => document.getElementById(id);
@@ -628,6 +629,39 @@ $('clear-gallery').addEventListener('click', () => {
   renderGallery();
 });
 
+// ---------- device checks ----------------------------------------------------
+let checksRan = null;
+
+function renderChecks(rows, ms) {
+  const box = $('checks-result');
+  if (!rows) { box.innerHTML = ''; return; }
+  const passed = rows.filter((r) => r.pass).length;
+  const head = `<div class="verdict">${t(passed === rows.length ? 'checks.passed' : 'checks.failed', {
+    n: passed, total: rows.length, ms: ms.toFixed(0),
+  })}</div>`;
+  const table = `<table class="tbl"><thead><tr>` +
+    `<th>${t('checks.name')}</th><th>${t('checks.detail')}</th><th></th></tr></thead><tbody>` +
+    rows.map((r) => `<tr><td>${r.name}</td><td>${r.detail}</td>` +
+      `<td class="${r.pass ? 'hit' : ''}">${r.pass ? 'PASS' : 'FAIL'}</td></tr>`).join('') +
+    '</tbody></table>';
+  box.innerHTML = head + table;
+}
+
+$('run-checks').addEventListener('click', async () => {
+  await readyPromise;
+  if (!state.ready) { $('checks-status').textContent = t('device.unsupported'); return; }
+  $('checks-status').textContent = t('checks.running');
+  const t0 = performance.now();
+  try {
+    const rows = await runChecks(state.gpu);
+    checksRan = rows;
+    renderChecks(rows, performance.now() - t0);
+    $('checks-status').textContent = '';
+  } catch (e) {
+    $('checks-status').textContent = t('single.error', { msg: e.message });
+  }
+});
+
 // ---------- language ---------------------------------------------------------
 function paintLangButtons() {
   document.querySelectorAll('[data-lang]').forEach((b) => {
@@ -647,6 +681,7 @@ window.addEventListener('nf-lang', () => {
   renderSingle();
   renderBatch();
   renderGallery();
+  if (checksRan) renderChecks(checksRan, 0);
   chart.setHint(t('chart.hint'));
   if (state.single) {
     const label = state.single.task === 'nn' ? t('task.nn') : t(`task.${state.single.task}`);

@@ -57,7 +57,39 @@ def sliding_dot_product(Q, T):
     return np.asarray(_kernel().sliding_dot_df(T, Q), dtype=np.float64)
 
 
-def mass(Q, T, M_T=None, Sigma_T=None, **kwargs):
+# NOTE: `core.mass` is deliberately NOT patched. Its wrapper handles M_T/Σ_T
+# ordering, p != 2, normalize=False and NaN/Inf semantics that a bare GPU call
+# does not reproduce — measured: 16 failures in STUMPY's own suite. The GPU
+# matrix profile belongs one level up, in `stump`, not in this shim.
+
+
+def _unused_mass(Q, T, M_T=None, Sigma_T=None, **kwargs):
+    """GPU distance profile for the common case; anything else defers to STUMPY.
+
+    Only normalized p=2 is computed on the GPU: that is the path `stump` and
+    `mass` actually use. Other metrics keep the original implementation so the
+    semantics cannot drift.
+    """
+    p = kwargs.get("p", 2.0)
+    normalize = kwargs.get("normalize", True)
+    orig = _original("core.mass")
+    if not normalize or p != 2.0 or Q is None or T is None:
+        return orig(Q, T, M_T, Sigma_T, **kwargs) if orig else _mass_cpu(Q, T)
+    Tf = np.asarray(T, dtype=np.float32)
+    Qf = np.asarray(Q, dtype=np.float32)
+    if Qf.ndim != 1 or Tf.ndim != 1 or Qf.size > Tf.size:
+        return orig(Q, T, M_T, Sigma_T, **kwargs) if orig else _mass_cpu(Q, T)
+    out = _kernel().sliding_mass(Tf, Qf)
+    return np.asarray(out, dtype=np.float64)
+
+
+def _mass_cpu(Q, T, **kwargs):
+    from stumpy import core
+
+    return core.mass(Q, T, **kwargs)
+
+
+def _mass_unused(Q, T, M_T=None, Sigma_T=None, **kwargs):
     """Drop-in replacement for stumpy.mass (normalized, p=2).
 
     Kept deliberately small: the distance profile is computed by NumFast in one

@@ -112,6 +112,15 @@ const DICT = {
     'batch.badWindows': 'укажите хотя бы одно окно',
     'batch.noGpu': 'WebGPU недоступен',
 
+    'checks.title': 'Проверки на этом устройстве',
+    'checks.lead': 'Те же проверки, что проходит ядро: сверка с эталоном float64, константные участки, матричный профиль с индексами, double-float. Нажмите — и увидите, что ваш GPU считает правильно.',
+    'checks.run': 'Прогнать проверки',
+    'checks.running': 'считаем на этом устройстве…',
+    'checks.passed': 'Пройдено {n} из {total} · {ms} мс',
+    'checks.failed': 'Провалено {n} из {total}',
+    'checks.name': 'Проверка',
+    'checks.detail': 'Результат',
+
     'gallery.title': '4. Результаты по устройствам',
     'gallery.lead': 'Замеры хранятся только у вас в браузере. Можно скопировать строку результата и поделиться ею — или выгрузить всю галерею файлом.',
     'gallery.copy': 'Скопировать последний результат',
@@ -264,6 +273,15 @@ const DICT = {
     'batch.explain': 'The batch keeps data resident: one upload and one readback for the whole pile.',
     'batch.badWindows': 'give at least one window',
     'batch.noGpu': 'WebGPU unavailable',
+
+    'checks.title': 'Checks on this device',
+    'checks.lead': 'The same checks the kernel goes through: float64 reference, constant stretches, matrix profile with indices, double-float. Press the button and see that your GPU computes correctly.',
+    'checks.run': 'Run the checks',
+    'checks.running': 'computing on this device…',
+    'checks.passed': 'Passed {n} of {total} · {ms} ms',
+    'checks.failed': 'Failed {n} of {total}',
+    'checks.name': 'Check',
+    'checks.detail': 'Result',
 
     'gallery.title': '4. Results by device',
     'gallery.lead': 'Measurements live only in your browser. Copy one result line to share it — or export the whole gallery as a file.',
