@@ -1,10 +1,10 @@
 import { Gpu } from './lib/gpu.js';
-import { dot as cpuDot, distanceProfile as cpuMass, argmin as cpuArgmin, maxAbsDiff, maxAbs } from './lib/reference.js';
+import { dot as cpuDot, distanceProfile as cpuMass, argmin as cpuArgmin, matrixProfile as cpuProfile, maxAbsDiff, maxAbs } from './lib/reference.js';
 import { ecgLike, randomWalk, sensorBatch } from './lib/synth.js';
 import { parseFile } from './lib/parsers.js';
 import { initI18n, setLang, getLang, t, apply } from './lib/i18n.js';
 import { Chart } from './lib/chart.js';
-import { topMatches, profileStats, repeatShare } from './lib/analysis.js';
+import { topMatches, profileStats, repeatShare, lowest } from './lib/analysis.js';
 
 const $ = (id) => document.getElementById(id);
 const GALLERY_KEY = 'numfast_demo_gallery_v1';
@@ -166,6 +166,17 @@ $('file-input').addEventListener('change', async (e) => {
 const DIST_THRESHOLD = 1.0;
 
 function analyse(task, values, m, extra = {}) {
+  if (task === 'stump') {
+    const finite = Array.from(values).filter(Number.isFinite);
+    const st = profileStats(values);
+    return {
+      kind: 'matrix',
+      stats: st,
+      motifs: lowest(values, 3, Math.max(1, Math.floor(m / 2))),
+      share: repeatShare(values, DIST_THRESHOLD),
+      finite: finite.length,
+    };
+  }
   if (task === 'dot') {
     let pos = 0;
     let best = -Infinity;
@@ -221,6 +232,19 @@ function renderResults() {
         min: a.min.toFixed(3), pmin: jump(a.minIdx),
         max: a.max.toFixed(3), pmax: jump(a.maxIdx),
       })}</div>`);
+  } else if (a.kind === 'matrix') {
+    const top = a.motifs[0];
+    parts.push(`<h4>${t('res.title')} — ${t('res.head.matrix')}</h4>`);
+    parts.push(`<div class="verdict">` +
+      (top ? `${t('res.motif', { pos: jump(top.i), dist: top.v.toFixed(3) })}<br>` : '') +
+      `${t('res.unique', { pos: jump(a.stats.maxIdx), dist: a.stats.max.toFixed(3) })}<br>` +
+      `${t('res.share', { t: DIST_THRESHOLD.toFixed(1), pct: pct(a.share) })}</div>`);
+    if (a.motifs.length) {
+      parts.push(`<h4>${t('res.motifs')}</h4><table class="tbl"><thead><tr>` +
+        `<th>${t('res.th.pos')}</th><th>${t('res.th.dist')}</th></tr></thead><tbody>` +
+        a.motifs.map((p) => `<tr><td class="hit">${jump(p.i)}</td><td>${p.v.toFixed(4)}</td></tr>`).join('') +
+        `</tbody></table>`);
+    }
   } else {
     parts.push(`<h4>${t('res.title')} — ${t('res.head.mass')}</h4>`);
     parts.push(`<div class="verdict">${t('res.template', { a: 0, b: m - 1, m })} · ` +
@@ -242,6 +266,12 @@ function renderResults() {
 
 function renderMarkers(r, a) {
   const m = r.m;
+  if (a.kind === 'matrix') {
+    const marks = a.motifs.map((p) => ({ start: p.i, end: p.i + m, color: 'rgba(110,231,183,0.20)', dot: '#6ee7b7' }));
+    marks.push({ start: a.stats.maxIdx, end: a.stats.maxIdx + m, color: 'rgba(251,191,36,0.18)', dot: '#fbbf24' });
+    chart.setMarkers(marks);
+    return;
+  }
   if (a.kind === 'profile') {
     const marks = [{ start: 0, end: m, color: 'rgba(110,231,183,0.20)', dot: '#6ee7b7' }];
     for (const p of a.matches) marks.push({ start: p.i, end: p.i + m, color: 'rgba(78,161,255,0.20)', dot: '#4ea1ff' });
@@ -291,12 +321,18 @@ async function runSingle(task) {
   const m = Math.max(2, Math.min(Number($('window-input').value) || 100, 8192));
   if (m >= s.data.length) { $('single-status').textContent = t('single.windowTooBig'); return; }
 
-  const Q = s.data.subarray(0, m);
-  $('single-status').textContent = t('single.computing');
+  // The matrix profile is O(n^2): keep the demo responsive by using the head
+  // of a long series, and say so instead of silently changing the data.
+  const truncated = task === 'stump' && s.data.length > 30000;
+  const data = truncated ? s.data.subarray(0, 30000) : s.data;
+  const Q = data.subarray(0, m);
+  $('single-status').textContent = truncated
+    ? `${t('single.computing')} ${t('single.truncated', { n: num(30000) })}`
+    : t('single.computing');
   await new Promise((r) => setTimeout(r, 10));
 
   try {
-    const capOut = Math.max(500, Math.min(s.data.length - m + 1, Math.floor(2e7 / Math.max(1, m))));
+    const capOut = Math.max(500, Math.min(data.length - m + 1, Math.floor(2e7 / Math.max(1, m))));
     const capLen = capOut + m - 1;
 
     const t0 = performance.now();
@@ -307,38 +343,56 @@ async function runSingle(task) {
     let nnDist = null;
 
     if (task === 'dot') {
-      const r = await state.gpu.dot(s.data, Q);
+      const r = await state.gpu.dot(data, Q);
       gpuOut = r.out; stages = r.stages; chunks = r.chunks;
     } else if (task === 'mass') {
-      const r = await state.gpu.mass(s.data, Q, { d: true });
+      const r = await state.gpu.mass(data, Q, { d: true });
       gpuOut = r.d; stages = r.stages; chunks = r.chunks;
     } else if (task === 'stats') {
-      const r = await state.gpu.mass(s.data, Q, { d: false, mean: true, std: true });
+      const r = await state.gpu.mass(data, Q, { d: false, mean: true, std: true });
       gpuOut = r.mean; stages = r.stages; chunks = r.chunks;
+    } else if (task === 'stump') {
+      const r = await state.gpu.profile(data, m);
+      gpuOut = r.profile; stages = r.stages; chunks = 1;
     } else {
-      const r = await state.gpu.nearest(s.data, Q);
+      const r = await state.gpu.nearest(data, Q);
       gpuOut = r.profile; stages = r.stages; chunks = r.chunks;
       nnIndex = r.index; nnDist = r.distance;
     }
     const gpuMs = performance.now() - t0;
 
     const c0 = performance.now();
-    let refArr;
-    if (task === 'dot') refArr = cpuDot(s.data.subarray(0, capLen), Q);
-    else if (task === 'stats') refArr = cpuMass(s.data.subarray(0, capLen), Q).mean;
-    else {
-      refArr = cpuMass(s.data.subarray(0, capLen), Q).d;
+    let refArr = null;
+    if (task === 'dot') refArr = cpuDot(data.subarray(0, capLen), Q);
+    else if (task === 'stats') refArr = cpuMass(data.subarray(0, capLen), Q).mean;
+    else if (task === 'stump') {
+      // O(n^2 m) on the CPU: keep it to short series, otherwise skip the check
+      if (data.length <= 2500) refArr = cpuProfile(data, m);
+    } else {
+      refArr = cpuMass(data.subarray(0, capLen), Q).d;
       if (task === 'nn') cpuArgmin(refArr);
     }
     const cpuMs = performance.now() - c0;
 
-    const err = maxAbs(refArr) > 0 ? maxAbsDiff(gpuOut, refArr) / maxAbs(refArr) : 0;
-    const speed = (cpuMs / refArr.length) / (gpuMs / gpuOut.length);
+    let err = 0;
+    let speed = 0;
+    if (refArr && refArr.length) {
+      let worst = 0;
+      for (let i = 0; i < refArr.length; i++) {
+        if (!Number.isFinite(refArr[i]) || !Number.isFinite(gpuOut[i])) continue;
+        const d = Math.abs(gpuOut[i] - refArr[i]);
+        if (d > worst) worst = d;
+      }
+      err = worst / Math.max(1e-9, maxAbs(Array.from(refArr).filter(Number.isFinite)));
+      speed = (cpuMs / refArr.length) / (gpuMs / gpuOut.length);
+    }
 
     state.single = {
-      task, n: s.data.length, m, out: gpuOut.length, gpuMs, cpuMs, speed, err,
+      task, n: data.length, m, out: gpuOut.length, gpuMs, cpuMs, speed, err,
       stages, chunks, nnIndex, nnDist, plot: gpuOut,
-      capped: refArr.length < gpuOut.length ? { n: refArr.length, total: gpuOut.length } : null,
+      capped: refArr && refArr.length < gpuOut.length
+        ? { n: refArr.length, total: gpuOut.length }
+        : null,
       analysis: analyse(task, gpuOut, m, { nnIndex, nnDist }),
     };
     renderSingle();
@@ -351,7 +405,7 @@ async function runSingle(task) {
       device: deviceLabel(),
       env: browserOs(),
       task: label,
-      n: s.data.length,
+      n: data.length,
       m,
       gpuMs,
       cpuMs,

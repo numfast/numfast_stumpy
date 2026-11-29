@@ -59,6 +59,48 @@ export function distanceProfile(T, Q) {
   return { d, mean, std };
 }
 
+// Naive matrix profile: every window against every other window.
+// O(n^2 * m) — used only to verify the GPU kernel on small inputs.
+export function matrixProfile(T, m, exclFactor = 0.25) {
+  const n = T.length;
+  const nout = n - m + 1;
+  const excl = Math.max(1, Math.floor(m * exclFactor));
+  const mean = new Float64Array(nout);
+  const std = new Float64Array(nout);
+  for (let i = 0; i < nout; i++) {
+    const st = meanStd(T.subarray(i, i + m));
+    mean[i] = st.mean;
+    std[i] = st.std;
+  }
+  const P = new Float64Array(nout).fill(Infinity);
+  for (let i = 0; i < nout; i++) {
+    if (std[i] < 1e-7) {
+      // constant row: distance is 0 to other constants, sqrt(m) otherwise
+      for (let j = 0; j < nout; j++) {
+        if (Math.abs(i - j) <= excl) continue;
+        const d2 = std[j] < 1e-7 ? 0 : m;
+        if (d2 < P[i]) P[i] = d2;
+      }
+      continue;
+    }
+    for (let j = 0; j < nout; j++) {
+      if (Math.abs(i - j) <= excl) continue;
+      if (std[j] < 1e-7) {
+        if (m < P[i]) P[i] = m;
+        continue;
+      }
+      let qt = 0;
+      for (let k = 0; k < m; k++) qt += T[i + k] * T[j + k];
+      const denom = Math.max(m * std[i] * std[j], 1e-14);
+      const rho = Math.min((qt - m * mean[i] * mean[j]) / denom, 1);
+      const d2 = Math.abs(2 * m * (1 - rho));
+      if (d2 < P[i]) P[i] = d2;
+    }
+  }
+  for (let i = 0; i < nout; i++) P[i] = Math.sqrt(P[i]);
+  return P;
+}
+
 export function argmin(values) {
   let best = Infinity;
   let index = -1;

@@ -127,6 +127,7 @@ export class Chart {
     const step = Math.max(1, Math.floor((b - a) / 4096));
     for (let i = a; i <= b; i += step) {
       const v = d[i];
+      if (!Number.isFinite(v)) continue;
       if (v < mn) mn = v;
       if (v > mx) mx = v;
     }
@@ -359,6 +360,7 @@ export class Chart {
         let hi = -Infinity;
         for (let i = Math.max(a, i0); i <= Math.min(b, i1); i++) {
           const v = d[i];
+          if (!Number.isFinite(v)) continue;
           if (v < lo) lo = v;
           if (v > hi) hi = v;
         }
@@ -371,6 +373,7 @@ export class Chart {
       ctx.beginPath();
       let started = false;
       for (let i = a; i <= b; i++) {
+        if (!Number.isFinite(d[i])) { started = false; continue; }
         const x = xOf(i);
         const y = yOf(d[i]);
         if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);

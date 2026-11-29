@@ -136,6 +136,17 @@ const script = `(async () => {
   await wait(() => window.__nf.single && window.__nf.single.task === 'nn');
   const nn = { index: window.__nf.single.nnIndex, dist: window.__nf.single.nnDist };
 
+  // matrix profile: full STUMP, quadratic, truncated to 30k points
+  document.getElementById('window-input').value = '250';
+  document.querySelector('[data-task="stump"]').click();
+  await wait(() => window.__nf.single && window.__nf.single.task === 'stump', 180000);
+  const stump = {
+    gpu: Number(window.__nf.single.gpuMs.toFixed(1)),
+    out: window.__nf.single.out,
+    rows: document.querySelectorAll('#result-panel tbody tr').length,
+    text: (document.getElementById('result-panel').textContent || '').slice(0, 160),
+  };
+
   // batch vs one-by-one
   document.getElementById('batch-count').value = '6';
   document.getElementById('batch-len').value = '8000';
@@ -169,7 +180,7 @@ const script = `(async () => {
   return {
     device, lang,
     sensors: { afterFirst, afterSecond },
-    single, nn, batch, chips,
+    single, nn, stump, batch, chips,
     chart: { spanBefore, spanAfter, x0Before, x0After, spanReset },
     jump: jumpView,
     galleryRows: document.querySelectorAll('#gallery tbody tr').length,
@@ -220,6 +231,7 @@ try {
     && Math.abs(out.chart.x0After - out.chart.x0Before) > 0.5
     && out.chart.spanReset > out.chart.spanAfter
     && out.single.resultRows > 0
+    && out.stump.rows > 0 && out.stump.out > 20000
     && out.batch.resultRows > 0
     && Math.abs((out.jump.x0 + out.jump.x1) / 2 - (out.jump.target + out.jump.m / 2)) < out.jump.m
     && out.jump.span > out.jump.m * 0.8;

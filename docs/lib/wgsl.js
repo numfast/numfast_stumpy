@@ -210,3 +210,103 @@ fn main(@builtin(local_invocation_index) li: u32,
   if (li == 0u) { OV[wid.x] = sv[0]; OI[wid.x] = si[0]; }
 }
 `;
+
+// ---------------------------------------------------------------------------
+// Full matrix profile (STUMP) on the GPU.
+//
+// One workgroup owns 256 consecutive diagonals; each thread walks one diagonal
+// and keeps QT incrementally (one multiply-add per step, not a dot product).
+// At every step all threads sit at the same row i = k, so the workgroup can
+// reduce those 256 distances and write ONE value per row — no atomics, no
+// per-diagonal kernel launches.
+//
+// Trivial matches are excluded by construction: diagonals start at the
+// exclusion zone, so |i - j| < excl never enters the reduction.
+export const STUMP_WGSL = /* wgsl */ `
+struct SP { n: u32, m: u32, nout: u32, dBase: u32, nWG: u32, excl: u32, pad0: u32, pad1: u32 };
+@group(0) @binding(0) var<storage, read> T: array<f32>;
+@group(0) @binding(1) var<storage, read> MEAN: array<f32>;
+@group(0) @binding(2) var<storage, read> STD: array<f32>;
+@group(0) @binding(3) var<storage, read_write> PART: array<f32>;
+@group(0) @binding(4) var<uniform> P: SP;
+
+var<workgroup> sv: array<f32, 256>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_index) li: u32,
+        @builtin(workgroup_id) wid: vec3<u32>) {
+  let m = P.m;
+  let nout = P.nout;
+  let d = P.dBase + wid.x * 256u + li;
+
+  // QT(0, d) for this diagonal
+  var qt = 0.0;
+  if (d < nout) {
+    var acc = 0.0;
+    for (var j = 0u; j < m; j = j + 1u) { acc = acc + T[j] * T[d + j]; }
+    qt = acc;
+  }
+
+  for (var k = 0u; k < nout; k = k + 1u) {
+    var d2 = 3.4e38;
+    if (d < nout && k + d < nout) {
+      let j = k + d;
+      let mi = MEAN[k];
+      let si = STD[k];
+      let mj = MEAN[j];
+      let sj = STD[j];
+      if (sj < 1e-7) {
+        d2 = select(f32(m), 0.0, si < 1e-7);
+      } else if (si < 1e-7) {
+        d2 = f32(m);
+      } else {
+        let denom = max(f32(m) * si * sj, 1e-14);
+        var rho = (qt - f32(m) * mi * mj) / denom;
+        rho = min(rho, 1.0);
+        d2 = abs(2.0 * f32(m) * (1.0 - rho));
+      }
+    }
+
+    sv[li] = d2;
+    workgroupBarrier();
+    var s = 128u;
+    loop {
+      if (s == 0u) { break; }
+      if (li < s) { sv[li] = min(sv[li], sv[li + s]); }
+      workgroupBarrier();
+      s = s / 2u;
+    }
+    if (li == 0u) { PART[k * P.nWG + wid.x] = sv[0]; }
+    workgroupBarrier();
+
+    if (d < nout && k + 1u + d < nout) {
+      qt = qt - T[k] * T[k + d] + T[k + m] * T[k + m + d];
+    }
+  }
+}
+`;
+
+// PART holds squared distances per (row, workgroup); this collapses them.
+export const STUMP_REDUCE_WGSL = /* wgsl */ `
+struct RP { nout: u32, nWG: u32, p0: u32, p1: u32 };
+@group(0) @binding(0) var<storage, read> PART: array<f32>;
+@group(0) @binding(1) var<storage, read_write> PROF: array<f32>;
+@group(0) @binding(2) var<uniform> R: RP;
+
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= R.nout) { return; }
+  var best = 3.4e38;
+  for (var w = 0u; w < R.nWG; w = w + 1u) {
+    best = min(best, PART[i * R.nWG + w]);
+  }
+  // Rows whose only neighbours are trivial keep no value. WGSL rejects a
+  // literal NaN, so keep the sentinel and let the host map it to NaN.
+  if (best > 1e30) {
+    PROF[i] = 3.4e38;
+  } else {
+    PROF[i] = sqrt(best);
+  }
+}
+`;
