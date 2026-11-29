@@ -22,6 +22,28 @@ What STUMPY's own tests say: [TESTING.md](TESTING.md).
 
 ## Three implementations, one machine
 
+Run `python bench/compare_backends.py` to reproduce this table on your own
+hardware. It prints CPU, the new CUDA path and the WGSL path side by side, with
+the accuracy of each against the float64 reference. If the CUDA path is not
+configured, that row is skipped with a note instead of failing.
+
+| n | CPU | CUDA (mlir) | WGSL | WGSL vs CPU | CUDA vs CPU | err WGSL | err CUDA |
+|---|---|---|---|---|---|---|---|
+| 8 192 | 704 ms | 2 991 ms | 29 ms | 24.0× | 0.2× | 2.3e-02 | 1.5e-10 |
+| 16 384 | 1 358 ms | 5 879 ms | 57 ms | 23.8× | 0.2× | 2.3e-02 | 3.9e-10 |
+| 32 768 | 2 817 ms | 11 475 ms | 126 ms | 22.4× | 0.2× | 2.5e-02 | 6.1e-10 |
+
+Two things this table says plainly:
+
+- the CUDA path is exact (1e-10) and, on this machine, five times slower than the
+  CPU at these sizes — consistent with STUMPY's own published GPU-STUMP.1 numbers
+  (1.97 s at n=2^13 on a 1080 Ti), so it is the backend, not our setup;
+- our WGSL path is 22-24× faster than the CPU and carries a 2e-02 absolute error
+  on near-duplicate windows, where float32 cannot separate two neighbours.
+  It is a speed/accuracy trade, not a free win.
+
+## Three implementations, one machine
+
 Matrix profile, m=50, same data, same process (`bench/bench_profile.py`):
 
 | n | stumpy (numba) | NumFast GPU | NumFast CPU | GPU vs stumpy | CPU vs stumpy |
