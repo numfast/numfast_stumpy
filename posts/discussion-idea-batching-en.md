@@ -104,3 +104,16 @@ which is why I would expect a CUDA implementation to keep your current exactness
 
 Happy to share the full kernel source, or to sketch how it maps onto your existing
 `_compute_and_update_PI_kernel`, if that is useful.
+
+---
+
+One note on where this sits in my own code, since it is relevant to "could this
+land in `gpu_stump`". The kernel above is one backend behind a driver boundary.
+Today that backend is WGSL with fp32 arithmetic, executed through wgpu, which is
+why the same source covers Vulkan, D3D12 and Metal; a native CUDA backend would
+be a separate driver, not a redesign, because the algorithm and the data layout
+are already fixed by this scheme. I have not written that backend — nothing has
+needed it so far — but if the batching is useful on CUDA with f64, adding it is
+mechanical work on an existing boundary rather than new research. The driver
+boundary is there precisely so that devices I have not touched yet can be added
+without changing the kernel.
